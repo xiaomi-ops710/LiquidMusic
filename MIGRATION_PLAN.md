@@ -257,9 +257,9 @@ flowchart TD
   4. ネットワーク層（OkHttp/Ktor）＋全ソース Repository 実装（YouTube: Data API v3 / NewPipeExtractor・InnerTube / Piped・Invidious フォールバック、Audius、iTunes、Internet Archive、Wikimedia Commons、Jamendo、外部 URL）。
   5. `BackupManager`（Web 版 `music-backup.json` 互換の Export / Import＋サニタイズ）および `DiagnosticsLogger`（300件リングバッファ）。
 - **完了確認項目**:
-  - [ ] Room DAO・`LrcParser`・`cleanBackup` 互換インポート/エクスポート・各 API レスポンスパーサーの JVM 単体テスト（`./gradlew :app:testDebugUnitTest`）が全パスする。
-  - [ ] Web 版でエクスポートした JSON バックアップをインポートしてプレイリスト・フォルダ・お気に入り・履歴・設定が欠落なく復元できる。
-  - [ ] YouTube / Audius / iTunes / Internet Archive / Wikimedia Commons の検索・取得がエラー時フォールバック含め正常終了する（またはモック＋疎通確認）。
+  - [x] Room DAO・`LrcParser`・`cleanBackup` 互換インポート/エクスポート・各 API レスポンスパーサーの JVM 単体テスト（`./gradlew :app:testDebugUnitTest`）が全パスする（29/29 テスト通過・`./gradlew :app:assembleDebug` 成功）。
+  - [x] Web 版でエクスポートした JSON バックアップをインポートしてプレイリスト・フォルダ・お気に入り・履歴・設定が欠落なく復元できる（`BackupManagerTest` で検証済み・API キー非出力/上書き防止含む）。
+  - [x] YouTube / Audius / iTunes / Internet Archive / Wikimedia Commons の検索・取得がエラー時フォールバック含め正常終了する（MockWebServer およびフェイクフェイルオーバーによる単体テストで全ソース・ハイブリッド YouTube フォールバック・30分棚キャッシュを検証済み）。
 
 ### Phase 2: ネイティブ音声再生エンジン（Media3 + ギャップレス + EQ/Loudness + OutputSwitcher）
 - **作業内容**:

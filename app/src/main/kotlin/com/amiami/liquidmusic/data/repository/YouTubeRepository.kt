@@ -1,0 +1,120 @@
+package com.amiami.liquidmusic.data.repository
+
+import com.amiami.liquidmusic.data.diagnostics.DiagnosticsLogger
+import com.amiami.liquidmusic.data.remote.youtube.YouTubeDataApiClient
+import com.amiami.liquidmusic.data.remote.youtube.YouTubeSearchProvider
+import com.amiami.liquidmusic.data.remote.youtube.YouTubeStreamResolver
+import com.amiami.liquidmusic.domain.model.ResolvedAudioStream
+import com.amiami.liquidmusic.domain.model.Track
+import com.amiami.liquidmusic.domain.model.YouTubeClientKind
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Hybrid YouTube search and audio stream repository (architecturally modeled after Metrolist's
+ * multi-client / fallback resolution pipeline, cleanly implemented from scratch).
+ *
+ * Search priority:
+ * 1. Official YouTube Data API v3 (only when user provides an API key)
+ * 2. Ordered [searchProviders] (default: InnerTube -> Piped/Invidious -> NewPipeExtractor)
+ *
+ * Stream resolution priority (designed for Phase 2 Media3 `ResolvingDataSource` + `SimpleCache`):
+ * 1. In-memory TTL stream cache (invalidated automatically on expiry, retry, or client exclusion)
+ * 2. Ordered [streamResolvers] (default: InnerTube -> NewPipeExtractor -> Piped -> Invidious)
+ */
+class YouTubeRepository(
+    private val dataApiClient: YouTubeDataApiClient,
+    private val searchProviders: List<YouTubeSearchProvider>,
+    private val streamResolvers: List<YouTubeStreamResolver>,
+    private val logger: DiagnosticsLogger? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val streamCache = ConcurrentHashMap<String, ResolvedAudioStream>()
+
+    suspend fun search(
+        query: String,
+        apiKey: String = "",
+        limit: Int = 25,
+    ): List<Track> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        var lastError: Throwable? = null
+
+        if (apiKey.isNotBlank()) {
+            try {
+                val apiResults = dataApiClient.search(trimmed, apiKey, limit)
+                if (apiResults.isNotEmpty()) {
+                    logger?.yt("YouTube Data API v3 search ok: ${apiResults.size} items")
+                    return apiResults
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = t
+                logger?.warn("YouTube Data API v3 search failed; falling back to hybrid providers", t)
+            }
+        }
+
+        for (provider in searchProviders) {
+            try {
+                val results = provider.search(trimmed, limit)
+                if (results.isNotEmpty()) {
+                    logger?.yt("YouTube search ok via ${provider.name}: ${results.size} items")
+                    return results.take(limit)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = t
+                logger?.warn("YouTube search failed via ${provider.name}", t)
+            }
+        }
+
+        if (lastError != null) {
+            throw IOException("All YouTube search providers failed for '$trimmed'", lastError)
+        }
+        return emptyList()
+    }
+
+    suspend fun resolveStream(
+        videoId: String,
+        forceRefresh: Boolean = false,
+        excludedClients: Set<YouTubeClientKind> = emptySet(),
+    ): ResolvedAudioStream {
+        val now = clock()
+        if (!forceRefresh) {
+            val cached = streamCache[videoId]
+            if (cached != null && !cached.isExpired(now) && cached.client !in excludedClients) {
+                return cached
+            }
+        }
+
+        var lastError: Throwable? = null
+        for (resolver in streamResolvers) {
+            try {
+                val resolved = resolver.resolveAudioStream(videoId, excludedClients)
+                if (resolved != null && resolved.url.isNotBlank()) {
+                    streamCache[videoId] = resolved
+                    return resolved
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = t
+                logger?.warn("YouTube stream resolve failed via ${resolver.name} for $videoId", t)
+            }
+        }
+
+        throw IOException("Unable to resolve playable YouTube audio stream for $videoId", lastError)
+    }
+
+    fun invalidateStream(videoId: String) {
+        streamCache.remove(videoId)
+    }
+
+    fun clearStreamCache() {
+        streamCache.clear()
+    }
+}

@@ -1,6 +1,8 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.google.devtools.ksp")
 }
 
 android {
@@ -42,6 +44,18 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+            all {
+                it.testLogging {
+                    events("started", "passed", "skipped", "failed")
+                    showStandardStreams = true
+                }
+            }
+        }
+    }
+
     androidResources {
         // Exclude Apple CoreGlyphs-derived static SFCompose symbol archives from glasmio-icons.
         // Runtime icon resolution is handled exclusively by LiquidMusicIconResolver.
@@ -52,10 +66,25 @@ android {
         jniLibs {
             useLegacyPackaging = false
         }
+        resources {
+            excludes += setOf(
+                "META-INF/INDEX.LIST",
+                "META-INF/io.netty.versions.properties",
+            )
+        }
     }
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+    arg("room.generateKotlin", "true")
+}
+
 dependencies {
+    val roomVersion = "2.8.5"
+    val okHttpVersion = "5.1.0"
+    val coroutinesVersion = "1.10.2"
+
     implementation(liquiddroid.compose)
 
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
@@ -66,5 +95,27 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.16.0")
 
+    // Coroutines & Serialization (Apache-2.0)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutinesVersion")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+
+    // Persistence: Room + DataStore (Apache-2.0)
+    implementation("androidx.room:room-runtime:$roomVersion")
+    implementation("androidx.room:room-ktx:$roomVersion")
+    ksp("androidx.room:room-compiler:$roomVersion")
+    implementation("androidx.datastore:datastore-preferences:1.2.1")
+
+    // Networking: OkHttp (Apache-2.0)
+    implementation("com.squareup.okhttp3:okhttp:$okHttpVersion")
+
+    // YouTube Fallback Extraction: NewPipeExtractor (GPL-3.0-or-later)
+    // Isolated behind YouTubeStreamResolver / YouTubeSearchProvider so it remains swappable.
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+
+    // Unit testing
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:$coroutinesVersion")
+    testImplementation("com.squareup.okhttp3:mockwebserver:$okHttpVersion")
+    testImplementation("androidx.room:room-testing:$roomVersion")
+    testImplementation("androidx.sqlite:sqlite-bundled-jvm:2.7.1")
 }
