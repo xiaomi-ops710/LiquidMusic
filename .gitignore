@@ -1,7 +1,12 @@
 ﻿node_modules/
 .gradle/
+.kotlin/
 build/
+app/build/
+local.properties
 android/local.properties
+.idea/
+*.iml
 *.jks
 *.keystore
 .env
