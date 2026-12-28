@@ -65,6 +65,8 @@ data class SanitizedAndroidExtensions(
     val equalizerEnabled: Boolean? = null,
     val equalizerPreset: EqualizerPreset? = null,
     val equalizerBandLevelsMb: List<Int>? = null,
+    val bassBoostEnabled: Boolean? = null,
+    val bassBoostStrength: Int? = null,
     val loudnessEnhancerEnabled: Boolean? = null,
     val loudnessTargetGainMb: Int? = null,
 )
@@ -265,6 +267,8 @@ object WebBackupSanitizer {
             equalizerEnabled = obj.flagBoolean("equalizerEnabled"),
             equalizerPreset = obj.strictString("equalizerPreset")?.let { EqualizerPreset.fromWireValue(it) },
             equalizerBandLevelsMb = eqBands,
+            bassBoostEnabled = obj.flagBoolean("bassBoostEnabled"),
+            bassBoostStrength = obj.finiteDouble("bassBoostStrength")?.toInt(),
             loudnessEnhancerEnabled = obj.flagBoolean("loudnessEnhancerEnabled"),
             loudnessTargetGainMb = obj.finiteDouble("loudnessTargetGainMb")?.toInt(),
         )

@@ -44,6 +44,7 @@ class SettingsDataStoreTest {
             sleepTimerMode = SleepTimerMode.Minutes(30),
         )
         store.updateEqualizer(enabled = true, preset = EqualizerPreset.BASS_BOOST, bandLevelsMb = listOf(400, 200, 0, -100, 150))
+        store.updateBassBoost(enabled = true, strength = 750)
         store.updateLoudnessEnhancer(enabled = true, targetGainMb = 600)
         store.updateDefaultSearchSource(SearchSource.AUDIUS)
         store.updateYouTubeApiKey("AIzaTestKey1234")
@@ -68,6 +69,8 @@ class SettingsDataStoreTest {
         assertTrue(updated.equalizerEnabled)
         assertEquals(EqualizerPreset.BASS_BOOST, updated.equalizerPreset)
         assertEquals(listOf(400, 200, 0, -100, 150), updated.equalizerBandLevelsMb)
+        assertTrue(updated.bassBoostEnabled)
+        assertEquals(750, updated.bassBoostStrength)
         assertTrue(updated.loudnessEnhancerEnabled)
         assertEquals(600, updated.loudnessTargetGainMb)
         assertEquals(SearchSource.AUDIUS, updated.defaultSearchSource)

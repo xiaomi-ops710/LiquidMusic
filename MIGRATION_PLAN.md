@@ -269,7 +269,7 @@ flowchart TD
   4. `AudioEffectController`（`Equalizer` バンド・プリセット・バイパス ＋ `LoudnessEnhancer` ターゲットゲイン、`onAudioSessionIdChanged` 追従）。
   5. `OutputSwitcherController`（`SystemOutputSwitcherDialogController` 起動 ＋ `AudioDeviceCallback` による接続デバイス名/種別 `StateFlow`）。
   6. ローカル音声インポート（SAF + `MediaMetadataRetriever`）＆オフラインダウンロード管理（保存・削除・オフライン優先再生）。
-- **完了確認項目**:
+- **完了確認項目**（実装・単体テスト 41/41 通過・`:app:assembleDebug` 成功・APK 監査済み。以下4項目は実機音出し確認待ち）:
   - [ ] 画面オフ・別アプリ遷移後もバックグラウンド再生が継続し、メディア通知・ロック画面・Bluetooth ボタンから再生/一時停止/前後スキップができる。
   - [ ] アルバム連続曲（ローカル FLAC/MP3 およびオンライン音源）でギャップレス遷移を確認できる。
   - [ ] EQ のバンド調整・プリセット切替・バイパス ON/OFF および LoudnessEnhancer のゲイン変化が実際の出力音声に反映され、曲切替やセッション再生成でクラッシュしない。

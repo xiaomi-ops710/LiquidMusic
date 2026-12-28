@@ -17,7 +17,7 @@ Metrolist (GPL-3.0) without copying source code.
 ## Runtime Libraries
 
 - LiquidDroid & Glasmio (`dev.liquiddroid:compose` 0.4.0, `io.github.neoruaa.glasmio:*` 0.1.7) - Apache-2.0 (plus bundled MIT / BSD-3-Clause / OFL notices)
-- AndroidX Compose, Activity, Core, Room (2.8.5), DataStore (1.2.1) - Apache-2.0
+- AndroidX Compose, Activity, Core, Room (2.8.5), DataStore (1.2.1), Media3 (1.11.2), MediaRouter (1.9.1) - Apache-2.0
 - Kotlinx Coroutines (1.10.2) & Kotlinx Serialization JSON (1.9.0) - Apache-2.0
 - OkHttp (5.1.0) - Apache-2.0
 - NewPipeExtractor (v0.27.1) - GPL-3.0-or-later

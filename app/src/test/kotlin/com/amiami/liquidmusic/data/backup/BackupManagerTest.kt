@@ -220,6 +220,7 @@ class BackupManagerTest {
         settingsStore.updateYouTubeApiKey("AIzaMUST_NOT_LEAK")
         settingsStore.updateJamendoClientId("JAMENDO_MUST_NOT_LEAK")
         settingsStore.updateEqualizer(enabled = true, preset = EqualizerPreset.ROCK, bandLevelsMb = listOf(300, 100, -50, 200, 350))
+        settingsStore.updateBassBoost(enabled = true, strength = 500)
         settingsStore.updateLoudnessEnhancer(enabled = true, targetGainMb = 450)
 
         val localTrack = Track(
@@ -268,6 +269,8 @@ class BackupManagerTest {
             assertTrue(restoredSettings.equalizerEnabled)
             assertEquals(EqualizerPreset.ROCK, restoredSettings.equalizerPreset)
             assertEquals(listOf(300, 100, -50, 200, 350), restoredSettings.equalizerBandLevelsMb)
+            assertTrue(restoredSettings.bassBoostEnabled)
+            assertEquals(500, restoredSettings.bassBoostStrength)
             assertTrue(restoredSettings.loudnessEnhancerEnabled)
             assertEquals(450, restoredSettings.loudnessTargetGainMb)
             assertEquals("", restoredSettings.youtubeApiKey)

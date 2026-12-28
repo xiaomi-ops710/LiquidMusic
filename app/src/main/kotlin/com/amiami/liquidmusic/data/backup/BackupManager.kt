@@ -185,6 +185,8 @@ class BackupManager(
                     putJsonArray("equalizerBandLevelsMb") {
                         settings.equalizerBandLevelsMb.forEach { add(it) }
                     }
+                    put("bassBoostEnabled", settings.bassBoostEnabled)
+                    put("bassBoostStrength", settings.bassBoostStrength)
                     put("loudnessEnhancerEnabled", settings.loudnessEnhancerEnabled)
                     put("loudnessTargetGainMb", settings.loudnessTargetGainMb)
                     putJsonObject("lyricOffsets") {
@@ -378,6 +380,8 @@ class BackupManager(
                 equalizerEnabled = ext?.equalizerEnabled,
                 equalizerPreset = ext?.equalizerPreset,
                 equalizerBandLevelsMb = ext?.equalizerBandLevelsMb,
+                bassBoostEnabled = ext?.bassBoostEnabled,
+                bassBoostStrength = ext?.bassBoostStrength,
                 loudnessEnhancerEnabled = ext?.loudnessEnhancerEnabled,
                 loudnessTargetGainMb = ext?.loudnessTargetGainMb,
             )

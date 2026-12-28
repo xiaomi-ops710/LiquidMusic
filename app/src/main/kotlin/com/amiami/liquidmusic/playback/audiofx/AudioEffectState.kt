@@ -1,0 +1,26 @@
+package com.amiami.liquidmusic.playback.audiofx
+
+import com.amiami.liquidmusic.domain.model.EqualizerPreset
+
+data class EqualizerBandInfo(
+    val index: Int,
+    val centerFreqHz: Int,
+    val label: String,
+    val levelMb: Int,
+)
+
+data class AudioEffectState(
+    val audioSessionId: Int = 0,
+    val equalizerSupported: Boolean = false,
+    val equalizerEnabled: Boolean = false,
+    val preset: EqualizerPreset = EqualizerPreset.FLAT,
+    val minBandLevelMb: Int = -1500,
+    val maxBandLevelMb: Int = 1500,
+    val bands: List<EqualizerBandInfo> = emptyList(),
+    val bassBoostSupported: Boolean = false,
+    val bassBoostEnabled: Boolean = false,
+    val bassBoostStrength: Int = 0,
+    val loudnessSupported: Boolean = false,
+    val loudnessEnabled: Boolean = false,
+    val loudnessTargetGainMb: Int = 0,
+)

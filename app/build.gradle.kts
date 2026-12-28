@@ -84,6 +84,8 @@ dependencies {
     val roomVersion = "2.8.5"
     val okHttpVersion = "5.1.0"
     val coroutinesVersion = "1.10.2"
+    val media3Version = "1.11.2"
+    val mediaRouterVersion = "1.9.1"
 
     implementation(liquiddroid.compose)
 
@@ -107,6 +109,16 @@ dependencies {
 
     // Networking: OkHttp (Apache-2.0)
     implementation("com.squareup.okhttp3:okhttp:$okHttpVersion")
+
+    // Media3 Native Audio Playback & Caching (Apache-2.0)
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-session:$media3Version")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
+    implementation("androidx.media3:media3-database:$media3Version")
+    implementation("androidx.media3:media3-common:$media3Version")
+
+    // System Output Switcher (Apache-2.0)
+    implementation("androidx.mediarouter:mediarouter:$mediaRouterVersion")
 
     // YouTube Fallback Extraction: NewPipeExtractor (GPL-3.0-or-later)
     // Isolated behind YouTubeStreamResolver / YouTubeSearchProvider so it remains swappable.

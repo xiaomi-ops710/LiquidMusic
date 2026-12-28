@@ -192,6 +192,16 @@ class SettingsDataStore(
         }
     }
 
+    suspend fun updateBassBoost(
+        enabled: Boolean? = null,
+        strength: Int? = null,
+    ) {
+        dataStore.edit { prefs ->
+            enabled?.let { prefs[Keys.BASS_BOOST_ENABLED] = it }
+            strength?.let { prefs[Keys.BASS_BOOST_STRENGTH] = it.coerceIn(0, 1000) }
+        }
+    }
+
     suspend fun updateLoudnessEnhancer(
         enabled: Boolean? = null,
         targetGainMb: Int? = null,
@@ -262,6 +272,8 @@ class SettingsDataStore(
         equalizerEnabled: Boolean? = null,
         equalizerPreset: EqualizerPreset? = null,
         equalizerBandLevelsMb: List<Int>? = null,
+        bassBoostEnabled: Boolean? = null,
+        bassBoostStrength: Int? = null,
         loudnessEnhancerEnabled: Boolean? = null,
         loudnessTargetGainMb: Int? = null,
     ) {
@@ -291,6 +303,8 @@ class SettingsDataStore(
             equalizerEnabled?.let { prefs[Keys.EQ_ENABLED] = it }
             equalizerPreset?.let { prefs[Keys.EQ_PRESET] = it.wireValue }
             equalizerBandLevelsMb?.let { prefs[Keys.EQ_BAND_LEVELS] = it.joinToString(",") }
+            bassBoostEnabled?.let { prefs[Keys.BASS_BOOST_ENABLED] = it }
+            bassBoostStrength?.let { prefs[Keys.BASS_BOOST_STRENGTH] = it.coerceIn(0, 1000) }
             loudnessEnhancerEnabled?.let { prefs[Keys.LOUDNESS_ENABLED] = it }
             loudnessTargetGainMb?.let { prefs[Keys.LOUDNESS_TARGET_GAIN_MB] = it.coerceIn(0, 1000) }
         }
@@ -330,6 +344,8 @@ class SettingsDataStore(
             ?.split(",")
             ?.mapNotNull { it.trim().toIntOrNull() }
             ?: emptyList(),
+        bassBoostEnabled = this[Keys.BASS_BOOST_ENABLED] ?: false,
+        bassBoostStrength = this[Keys.BASS_BOOST_STRENGTH] ?: 0,
         loudnessEnhancerEnabled = this[Keys.LOUDNESS_ENABLED] ?: false,
         loudnessTargetGainMb = this[Keys.LOUDNESS_TARGET_GAIN_MB] ?: 0,
         audioCacheMaxMb = this[Keys.AUDIO_CACHE_MAX_MB] ?: 512,
@@ -380,6 +396,8 @@ class SettingsDataStore(
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_PRESET = stringPreferencesKey("eq_preset")
         val EQ_BAND_LEVELS = stringPreferencesKey("eq_band_levels")
+        val BASS_BOOST_ENABLED = booleanPreferencesKey("bass_boost_enabled")
+        val BASS_BOOST_STRENGTH = intPreferencesKey("bass_boost_strength")
         val LOUDNESS_ENABLED = booleanPreferencesKey("loudness_enabled")
         val LOUDNESS_TARGET_GAIN_MB = intPreferencesKey("loudness_target_gain_mb")
 

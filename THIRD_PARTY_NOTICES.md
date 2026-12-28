@@ -11,7 +11,7 @@ Because NewPipeExtractor is linked as a runtime dependency in the default build,
 
 ---
 
-## Added Dependencies (Phase 0 & Phase 1)
+## Added Dependencies (Phase 0, Phase 1 & Phase 2)
 
 | Library / Artifact | Version | License | Role |
 | --- | --- | --- | --- |
@@ -19,6 +19,8 @@ Because NewPipeExtractor is linked as a runtime dependency in the default build,
 | `androidx.compose:*` (BOM `2026.09.00`), `activity-compose`, `core-ktx` | `2026.09.00` / `1.13.0` / `1.16.0` | Apache-2.0 | Jetpack Compose UI & AndroidX core |
 | `androidx.room:room-{runtime,ktx,compiler,testing}` | `2.8.5` | Apache-2.0 | Local SQLite persistence & DAOs |
 | `androidx.datastore:datastore-preferences` | `1.2.1` | Apache-2.0 | Preferences, EQ/Glass settings, resume & API key storage |
+| `androidx.media3:media3-{exoplayer,session,datasource-okhttp,database,common}` | `1.11.2` | Apache-2.0 | Native audio engine, MediaSessionService, SimpleCache & ResolvingDataSource |
+| `androidx.mediarouter:mediarouter` | `1.9.1` | Apache-2.0 | System Output Switcher dialog integration |
 | `org.jetbrains.kotlinx:kotlinx-coroutines-{android,test}` | `1.10.2` | Apache-2.0 | Structured concurrency & Flow |
 | `org.jetbrains.kotlinx:kotlinx-serialization-json` | `1.9.0` | Apache-2.0 | JSON parsing & Web-compatible backup serialization |
 | `com.squareup.okhttp3:okhttp` / `mockwebserver` | `5.1.0` | Apache-2.0 | HTTP client & unit test mock server |

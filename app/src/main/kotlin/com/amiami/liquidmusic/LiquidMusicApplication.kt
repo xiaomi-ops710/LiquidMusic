@@ -4,8 +4,10 @@ import android.app.Application
 import android.content.Context
 import com.amiami.liquidmusic.data.backup.BackupManager
 import com.amiami.liquidmusic.data.diagnostics.DiagnosticsLogger
+import com.amiami.liquidmusic.data.download.OfflineDownloadManager
 import com.amiami.liquidmusic.data.local.datastore.SettingsDataStore
 import com.amiami.liquidmusic.data.local.db.LiquidMusicDatabase
+import com.amiami.liquidmusic.data.local.media.LocalAudioImporter
 import com.amiami.liquidmusic.data.lyrics.LyricsRepository
 import com.amiami.liquidmusic.data.remote.NetworkFactory
 import com.amiami.liquidmusic.data.remote.sources.AudiusClient
@@ -22,10 +24,17 @@ import com.amiami.liquidmusic.data.repository.LibraryRepository
 import com.amiami.liquidmusic.data.repository.MusicCatalogRepository
 import com.amiami.liquidmusic.data.repository.RadioRepository
 import com.amiami.liquidmusic.data.repository.YouTubeRepository
+import com.amiami.liquidmusic.playback.PlaybackController
+import com.amiami.liquidmusic.playback.audiofx.AudioEffectController
+import com.amiami.liquidmusic.playback.output.OutputSwitcherController
+import com.amiami.liquidmusic.playback.source.AudioCacheManager
+import com.amiami.liquidmusic.playback.source.YouTubeStreamResolveCoordinator
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import java.io.File
 
 /**
- * Manual dependency container wiring Phase 1 data layer singletons for Phase 2+ services and ViewModels.
+ * Manual dependency container wiring Phase 1 data layer and Phase 2 native playback singletons.
  */
 class LiquidMusicContainer(context: Context) {
     private val appContext: Context = context.applicationContext
@@ -109,6 +118,49 @@ class LiquidMusicContainer(context: Context) {
         db = database,
         settingsDataStore = settingsDataStore,
     )
+
+    // Phase 2: Native Media3 playback, caching, AudioFX, OutputSwitcher, importer & offline downloads
+    val audioCacheManager: AudioCacheManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val maxMb = runCatching { runBlocking { settingsDataStore.getSettings().audioCacheMaxMb } }
+            .getOrDefault(AudioCacheManager.DEFAULT_MAX_CACHE_MB)
+        AudioCacheManager(
+            context = appContext,
+            initialMaxMb = maxMb,
+            logger = diagnosticsLogger,
+        )
+    }
+
+    val youTubeStreamResolveCoordinator: YouTubeStreamResolveCoordinator =
+        YouTubeStreamResolveCoordinator(
+            youTubeRepository = youTubeRepository,
+            logger = diagnosticsLogger,
+        )
+
+    val audioEffectController: AudioEffectController = AudioEffectController(
+        settingsDataStore = settingsDataStore,
+        logger = diagnosticsLogger,
+    )
+
+    val outputSwitcherController: OutputSwitcherController = OutputSwitcherController(
+        context = appContext,
+        logger = diagnosticsLogger,
+    )
+
+    val localAudioImporter: LocalAudioImporter = LocalAudioImporter(
+        context = appContext,
+        libraryRepository = libraryRepository,
+        logger = diagnosticsLogger,
+    )
+
+    val offlineDownloadManager: OfflineDownloadManager = OfflineDownloadManager(
+        httpClient = httpClient,
+        libraryRepository = libraryRepository,
+        offlineDir = File(appContext.filesDir, "offline"),
+        artworkDir = File(appContext.filesDir, "art_cache"),
+        logger = diagnosticsLogger,
+    )
+
+    val playbackController: PlaybackController = PlaybackController(appContext)
 }
 
 class LiquidMusicApplication : Application() {
