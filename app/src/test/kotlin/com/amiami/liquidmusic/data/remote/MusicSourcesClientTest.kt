@@ -286,21 +286,28 @@ class MusicSourcesClientTest {
             libraryRepo.recordPlay(Track(id = "t1", title = "A", artist = "Nujabes", source = AudioSource.AUDIUS))
             libraryRepo.recordPlay(Track(id = "t2", title = "B", artist = "Nujabes", source = AudioSource.AUDIUS))
 
-            // 1st request: Audius returns only 1 track (< 5), triggering iTunes fallback
-            server.enqueue(MockResponse().setBody("""{"data":[{"id":"1","title":"One","user":{"name":"Nujabes"}}]}"""))
-            // 2nd request: iTunes returns 2 tracks
-            server.enqueue(
-                MockResponse().setBody(
-                    """
-                    {
-                      "results": [
-                        {"trackId":10,"trackName":"Luv(sic)","artistName":"Nujabes","previewUrl":"https://it/10.m4a"},
-                        {"trackId":11,"trackName":"Feather","artistName":"Nujabes","previewUrl":"https://it/11.m4a"}
-                      ]
+            // Route Audius vs iTunes deterministically because RadioRepository queries both in parallel
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    return when {
+                        path.startsWith("/v1/") -> MockResponse().setBody(
+                            """{"data":[{"id":"1","title":"One","user":{"name":"Nujabes"}}]}""",
+                        )
+                        path.startsWith("/search") -> MockResponse().setBody(
+                            """
+                            {
+                              "results": [
+                                {"trackId":10,"trackName":"Luv(sic)","artistName":"Nujabes","previewUrl":"https://it/10.m4a"},
+                                {"trackId":11,"trackName":"Feather","artistName":"Nujabes","previewUrl":"https://it/11.m4a"}
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                        else -> MockResponse().setResponseCode(404)
                     }
-                    """.trimIndent(),
-                ),
-            )
+                }
+            }
 
             val radioRepo = RadioRepository(
                 audiusClient = AudiusClient(httpClient, baseUrl = server.url("/v1").toString()),

@@ -1,6 +1,7 @@
 package com.amiami.liquidmusic.playback
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -59,6 +60,7 @@ class PlaybackEngine(
     private val audiusClient: AudiusClient,
     private val offlineDownloadManager: OfflineDownloadManager,
     private val logger: DiagnosticsLogger? = null,
+    private val onInvalidateAudioCache: ((String) -> Unit)? = null,
 ) {
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -68,6 +70,7 @@ class PlaybackEngine(
     private var autoplayJob: Job? = null
     private var lastResumeSaveMs: Long = 0L
     private var sleepFadeMultiplier: Float = 1.0f
+    private var effectDuckMultiplier: Float = 1.0f
     private var crossfadeEnabled: Boolean = false
     private var crossfadeDurationSec: Float = 3.5f
     private var autoplayEnabled: Boolean = false
@@ -78,7 +81,10 @@ class PlaybackEngine(
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        .setMediaSourceFactory(
+            DefaultMediaSourceFactory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(YouTubeAwareLoadErrorHandlingPolicy()),
+        )
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -164,10 +170,15 @@ class PlaybackEngine(
 
         override fun onPlayerError(error: PlaybackException) {
             val current = currentTrackOrNull()
+            val httpError = PlaybackErrorClassifier.findCause<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>(error)
+            val rootCause = generateSequence<Throwable>(error) { it.cause }.lastOrNull()
             logger?.error(
                 "PlaybackError",
                 "code=${error.errorCode}",
+                httpError?.let { "http=${it.responseCode}" } ?: "",
+                "yt=${current?.youtubeId.orEmpty()}",
                 current?.title.orEmpty(),
+                rootCause?.let { "root=${it::class.java.simpleName}: ${it.message}" } ?: "",
                 error,
             )
 
@@ -177,6 +188,7 @@ class PlaybackEngine(
                 if (resolveCoordinator.markFailedAndShouldRetry(ytId, retryable)) {
                     val retryIndex = player.currentMediaItemIndex
                     val retryPos = player.currentPosition.coerceAtLeast(0L)
+                    onInvalidateAudioCache?.invoke("${TrackMediaItemMapper.CACHE_KEY_YT_PREFIX}$ytId")
                     logger?.yt("Retrying YouTube track $ytId at ${retryPos}ms with next client")
                     player.seekTo(retryIndex, retryPos)
                     player.prepare()
@@ -185,10 +197,15 @@ class PlaybackEngine(
                 }
             }
 
+            player.playWhenReady = false
+            player.stop()
             _state.value = _state.value.copy(
                 isPlaying = false,
                 isBuffering = false,
-                lastErrorMessage = error.localizedMessage ?: "Playback error (${error.errorCode})",
+                lastErrorMessage = PlaybackErrorClassifier.formatUserFacingError(
+                    error = error,
+                    isYouTube = current?.isYouTube == true,
+                ),
             )
             saveResumeStateNow()
         }
@@ -196,6 +213,12 @@ class PlaybackEngine(
 
     init {
         player.addListener(playerListener)
+        audioEffectController.setVolumeDuckCallback { multiplier ->
+            mainScope.launch {
+                effectDuckMultiplier = multiplier.coerceIn(0f, 1f)
+                applyEffectiveVolume()
+            }
+        }
         audioEffectController.attachToAudioSession(player.audioSessionId)
 
         mainScope.launch {
@@ -236,6 +259,7 @@ class PlaybackEngine(
     ) {
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        tracks[safeIndex].youtubeId?.let { resolveCoordinator.reset(it) }
         lastRecordedTrackId = null
         queueTracks.clear()
         queueTracks.addAll(tracks)
@@ -278,6 +302,8 @@ class PlaybackEngine(
         player.pause()
         saveResumeStateNow()
     }
+
+    fun getLivePositionMs(): Long = player.currentPosition.coerceAtLeast(0L)
 
     fun seekTo(positionMs: Long) {
         if (player.mediaItemCount == 0) return
@@ -476,6 +502,7 @@ class PlaybackEngine(
         sleepTimerController.release()
         player.removeListener(playerListener)
         player.release()
+        audioEffectController.setVolumeDuckCallback(null)
         audioEffectController.release()
         mainScope.cancel()
         ioScope.cancel()
@@ -508,7 +535,7 @@ class PlaybackEngine(
             crossfadeEnabled = crossfadeEnabled,
             crossfadeDurationSec = crossfadeDurationSec,
         )
-        player.volume = (xfMultiplier * sleepFadeMultiplier).coerceIn(0f, 1f)
+        player.volume = (xfMultiplier * sleepFadeMultiplier * effectDuckMultiplier).coerceIn(0f, 1f)
     }
 
     private fun triggerAutoplay(seedTrack: Track) {
@@ -567,6 +594,7 @@ class PlaybackEngine(
             isPlaying = player.isPlaying,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
             positionMs = player.currentPosition.coerceAtLeast(0L),
+            positionUpdatedElapsedMs = SystemClock.elapsedRealtime(),
             durationMs = durationMs,
             bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
             shuffleEnabled = player.shuffleModeEnabled,

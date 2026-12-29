@@ -38,9 +38,10 @@ class ItunesClient(
     }
 
     suspend fun lookupAlbum(collectionId: String): AlbumDetail? {
-        val enc = TextParsingUtils.urlEncode(collectionId.trim())
+        val cleanId = collectionId.trim().removePrefix("ialbum:")
+        val enc = TextParsingUtils.urlEncode(cleanId)
         val raw = request("lookup?id=$enc&entity=song")
-        return parseAlbumDetail(raw, collectionId)
+        return parseAlbumDetail(raw, cleanId)
     }
 
     suspend fun searchArtist(name: String): Artist? {

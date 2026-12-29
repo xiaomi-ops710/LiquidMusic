@@ -7,6 +7,7 @@ package com.amiami.liquidmusic.domain.model
 enum class YouTubeClientKind {
     INNER_TUBE_ANDROID_MUSIC,
     INNER_TUBE_ANDROID_VR,
+    INNER_TUBE_IOS,
     INNER_TUBE_TV_EMBEDDED,
     INNER_TUBE_WEB_REMIX,
     NEWPIPE_EXTRACTOR,

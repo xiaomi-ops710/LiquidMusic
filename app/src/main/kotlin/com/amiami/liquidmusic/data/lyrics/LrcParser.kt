@@ -98,8 +98,8 @@ object LrcParser {
     }
 
     /**
-     * Computes active line index at [positionSec] applying the `+0.25s` lead and user [offsetSec]
-     * (parity with `lyricSync`).
+     * Computes active line index at [positionSec] via O(log N) binary search, applying the
+     * `+0.25s` lead and user [offsetSec] (parity with `lyricSync`).
      */
     fun activeLineIndex(
         lines: List<LyricLine>,
@@ -108,19 +108,49 @@ object LrcParser {
     ): Int {
         if (lines.isEmpty()) return -1
         val effective = positionSec + SYNC_LEAD_SEC + offsetSec
-        var active = -1
-        for (i in lines.indices) {
-            if (lines[i].timeSec <= effective) {
-                active = i
+        if (effective < lines.first().timeSec) return -1
+        var low = 0
+        var high = lines.lastIndex
+        var result = 0
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (lines[mid].timeSec <= effective) {
+                result = mid
+                low = mid + 1
             } else {
-                break
+                high = mid - 1
             }
         }
-        return active
+        return result
     }
 
     const val INTRO_DOT_THRESHOLD_SEC = 6.0
     const val SYNC_LEAD_SEC = 0.25
+}
+
+/**
+ * Pure monotonic clock interpolator keeping synced lyric highlighting tight between player polls
+ * while honoring playback speed and guarding against clock stalls or overshoot.
+ */
+object LyricSyncInterpolator {
+    const val MAX_INTERPOLATION_DELTA_MS = 1_000L
+
+    fun computePositionMs(
+        anchorPositionMs: Long,
+        anchorElapsedRealtimeMs: Long,
+        nowElapsedRealtimeMs: Long,
+        isPlaying: Boolean,
+        playbackSpeed: Float,
+        durationMs: Long,
+    ): Long {
+        val safeAnchor = anchorPositionMs.coerceAtLeast(0L)
+        if (!isPlaying || anchorElapsedRealtimeMs <= 0L) return safeAnchor
+        val elapsedDelta = (nowElapsedRealtimeMs - anchorElapsedRealtimeMs)
+            .coerceIn(0L, MAX_INTERPOLATION_DELTA_MS)
+        val speed = playbackSpeed.coerceIn(0.5f, 2.5f)
+        val interpolated = safeAnchor + kotlin.math.round(elapsedDelta * speed).toLong()
+        return if (durationMs > 0L) interpolated.coerceIn(0L, durationMs) else interpolated
+    }
 }
 
 /**

@@ -60,6 +60,9 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_items WHERE playlist_id = :playlistId AND track_id = :trackId")
     suspend fun deletePlaylistItem(playlistId: String, trackId: String)
 
+    @Query("DELETE FROM playlist_items WHERE playlist_id = :playlistId")
+    suspend fun deleteAllItemsForPlaylist(playlistId: String)
+
     @Query("DELETE FROM playlist_items WHERE track_id = :trackId")
     suspend fun deleteTrackFromAllPlaylists(trackId: String)
 

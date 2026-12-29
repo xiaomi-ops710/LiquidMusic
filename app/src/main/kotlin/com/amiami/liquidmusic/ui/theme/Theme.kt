@@ -11,6 +11,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
+import com.amiami.liquidmusic.domain.model.AppSettings
+import com.amiami.liquidmusic.domain.model.AppearanceMode
 import com.amiami.liquidmusic.ui.icons.LiquidMusicIconResolver
 import dev.liquiddroid.compose.GlassSettings
 import dev.liquiddroid.compose.LiquidDroidApp
@@ -56,6 +58,32 @@ data class LiquidMusicThemeState(
         haptics = haptics,
     )
 }
+
+fun parseAccentColor(hex: String): Color {
+    val trimmed = hex.trim()
+    if (!AppSettings.HEX_COLOR_REGEX.matches(trimmed)) {
+        return LiquidMusicAccents.first().color
+    }
+    val rgb = trimmed.removePrefix("#").toLongOrNull(16)
+        ?: return LiquidMusicAccents.first().color
+    return Color(0xFF000000L or rgb)
+}
+
+fun AppSettings.toLiquidMusicThemeState(): LiquidMusicThemeState = LiquidMusicThemeState(
+    appearance = when (appearance) {
+        AppearanceMode.AUTO -> GlassAppearance.System
+        AppearanceMode.LIGHT -> GlassAppearance.Light
+        AppearanceMode.DARK -> GlassAppearance.Dark
+    },
+    accent = parseAccentColor(accentHex),
+    refraction = glassRefractionEnabled,
+    reducedTransparency = reducedTransparency,
+    adaptiveColor = adaptiveColor,
+    diffusion = liquidDroidDiffusion,
+    haptics = hapticsEnabled,
+    strongHaptics = strongHaptics,
+    hdrHighlights = hdrHighlights,
+)
 
 @Composable
 fun LiquidMusicTheme(

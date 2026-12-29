@@ -2,9 +2,11 @@ package com.amiami.liquidmusic.data.remote.youtube
 
 import com.amiami.liquidmusic.data.diagnostics.DiagnosticsLogger
 import com.amiami.liquidmusic.data.local.db.TestDatabaseFactory
+import com.amiami.liquidmusic.data.remote.youtube.newpipe.OkHttpNewPipeDownloader
 import com.amiami.liquidmusic.data.repository.HomeFeedRepository
 import com.amiami.liquidmusic.data.repository.LibraryRepository
 import com.amiami.liquidmusic.data.repository.YouTubeRepository
+import com.amiami.liquidmusic.data.repository.YouTubeResolutionExhaustedException
 import com.amiami.liquidmusic.domain.model.AudioSource
 import com.amiami.liquidmusic.domain.model.ResolvedAudioStream
 import com.amiami.liquidmusic.domain.model.Track
@@ -17,9 +19,11 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import java.io.IOException
@@ -293,6 +297,146 @@ class YouTubeHybridStackTest {
         // Excluding NEWPIPE_EXTRACTOR bypasses cache and falls back to Piped
         val stream3 = repo.resolveStream("ok99", excludedClients = setOf(YouTubeClientKind.NEWPIPE_EXTRACTOR))
         assertEquals(YouTubeClientKind.PIPED, stream3.client)
+    }
+
+    @Test
+    fun innerTubeBuildsNativeHeadersDeviceContextFiltersDrmOtfAndFallsBackToMuxedFormats() {
+        val client = InnerTubeClient(httpClient)
+        val vrProfile = InnerTubeClient.DEFAULT_PROFILES.first { it.kind == YouTubeClientKind.INNER_TUBE_ANDROID_VR }
+        val iosProfile = InnerTubeClient.DEFAULT_PROFILES.first { it.kind == YouTubeClientKind.INNER_TUBE_IOS }
+        val androidMusicProfile = InnerTubeClient.DEFAULT_PROFILES.first { it.kind == YouTubeClientKind.INNER_TUBE_ANDROID_MUSIC }
+        val tvProfile = InnerTubeClient.DEFAULT_PROFILES.first { it.kind == YouTubeClientKind.INNER_TUBE_TV_EMBEDDED }
+        val webRemixProfile = InnerTubeClient.DEFAULT_PROFILES.first { it.kind == YouTubeClientKind.INNER_TUBE_WEB_REMIX }
+
+        // Native mobile profiles must omit Origin/Referer headers
+        for (native in listOf(vrProfile, iosProfile, androidMusicProfile)) {
+            val headers = client.buildHeaders(native, native.host)
+            assertFalse("Native ${native.clientName} should omit Origin", headers.containsKey("Origin"))
+            assertFalse("Native ${native.clientName} should omit Referer", headers.containsKey("Referer"))
+        }
+        // Web/TV profiles keep Origin/Referer
+        for (web in listOf(tvProfile, webRemixProfile)) {
+            val headers = client.buildHeaders(web, web.host)
+            assertTrue("Web/TV ${web.clientName} should send Origin", headers.containsKey("Origin"))
+            assertTrue("Web/TV ${web.clientName} should send Referer", headers.containsKey("Referer"))
+        }
+
+        // Device metadata is present in ANDROID_VR and IOS player payloads
+        val vrPayload = client.buildPlayerPayload(vrProfile, "vidABC", "ja", "JP")
+        assertTrue(vrPayload.contains("\"deviceMake\":\"Oculus\""))
+        assertTrue(vrPayload.contains("\"deviceModel\":\"Quest 3\""))
+        assertTrue(vrPayload.contains("\"osName\":\"Android\""))
+        assertTrue(vrPayload.contains("\"osVersion\":\"12L\""))
+
+        val iosPayload = client.buildPlayerPayload(iosProfile, "vidABC", "ja", "JP")
+        assertTrue(iosPayload.contains("\"deviceMake\":\"Apple\""))
+        assertTrue(iosPayload.contains("\"deviceModel\":\"iPhone16,2\""))
+        assertTrue(iosPayload.contains("\"osName\":\"iPhone\""))
+        assertTrue(iosPayload.contains("\"osVersion\":\"18.3.2.22D82\""))
+
+        // DRM / OTF formats are rejected, and default audio track is preferred over higher-bitrate dubbed track
+        val filteredJson = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "streamingData": {
+                "adaptiveFormats": [
+                  { "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 256000, "drmFamilies": ["WIDEVINE"], "url": "https://rr1.googlevideo.com/drm" },
+                  { "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 256000, "type": "FORMAT_STREAM_TYPE_OTF", "url": "https://rr1.googlevideo.com/otf" },
+                  { "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 192000, "audioTrack": { "audioIsDefault": false }, "url": "https://rr1.googlevideo.com/dubbed" },
+                  { "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 128000, "audioTrack": { "audioIsDefault": true }, "url": "https://rr1.googlevideo.com/default" }
+                ]
+              }
+            }
+        """.trimIndent()
+        val pickedDefault = client.parsePlayerResponse(filteredJson, "vidABC", vrProfile)!!
+        assertEquals("https://rr1.googlevideo.com/default", pickedDefault.url)
+        assertEquals(128, pickedDefault.bitrateKbps)
+
+        // Falls back to progressive muxed `formats` when `adaptiveFormats` has no direct URL
+        val muxedFallbackJson = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "streamingData": {
+                "adaptiveFormats": [
+                  { "mimeType": "audio/mp4", "bitrate": 128000, "signatureCipher": "s=abc&url=https%3A%2F%2Fexample.com" }
+                ],
+                "formats": [
+                  { "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "bitrate": 500000, "audioQuality": "AUDIO_QUALITY_LOW", "url": "https://rr3.googlevideo.com/muxed18" }
+                ]
+              }
+            }
+        """.trimIndent()
+        val pickedMuxed = client.parsePlayerResponse(muxedFallbackJson, "vidABC", vrProfile)!!
+        assertEquals("https://rr3.googlevideo.com/muxed18", pickedMuxed.url)
+        assertEquals(500, pickedMuxed.bitrateKbps)
+    }
+
+    @Test
+    fun youTubeRepositoryThrowsExhaustedExceptionWithStageSummariesAndLogs() = runTest {
+        val logger = DiagnosticsLogger()
+        val nullResolver = object : YouTubeStreamResolver {
+            override val name = "InnerTube"
+            override suspend fun resolveAudioStream(
+                videoId: String,
+                excludedClients: Set<YouTubeClientKind>,
+            ): ResolvedAudioStream? = null
+        }
+        val throwingResolver = object : YouTubeStreamResolver {
+            override val name = "NewPipeExtractor"
+            override suspend fun resolveAudioStream(
+                videoId: String,
+                excludedClients: Set<YouTubeClientKind>,
+            ): ResolvedAudioStream? = throw IOException("No progressive stream")
+        }
+
+        val repo = YouTubeRepository(
+            dataApiClient = YouTubeDataApiClient(httpClient),
+            searchProviders = emptyList(),
+            streamResolvers = listOf(nullResolver, throwingResolver),
+            logger = logger,
+        )
+
+        try {
+            repo.resolveStream("dead123")
+            fail("Expected YouTubeResolutionExhaustedException")
+        } catch (ex: YouTubeResolutionExhaustedException) {
+            assertEquals("dead123", ex.videoId)
+            assertEquals(2, ex.stageSummaries.size)
+            assertTrue(ex.stageSummaries[0].contains("InnerTube"))
+            assertTrue(ex.stageSummaries[1].contains("NewPipeExtractor"))
+            val logText = logger.exportText()
+            assertTrue(logText.contains("InnerTube"))
+            assertTrue(logText.contains("NewPipeExtractor"))
+            assertTrue(logText.contains("All YouTube stream resolvers failed"))
+        }
+    }
+
+    @Test
+    fun okHttpNewPipeDownloaderMatchesStreamClientParamToRecordedUserAgent() {
+        val downloader = OkHttpNewPipeDownloader(httpClient)
+        downloader.recordPlayerUserAgent(
+            url = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+            bodyBytes = """{"context":{"client":{"clientName":"ANDROID_VR"}}}""".toByteArray(),
+            effectiveUa = "VR-UA/1.65",
+        )
+        downloader.recordPlayerUserAgent(
+            url = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+            bodyBytes = """{"context":{"client":{"clientName":"IOS"}}}""".toByteArray(),
+            effectiveUa = "IOS-UA/20.10",
+        )
+
+        assertEquals(
+            "VR-UA/1.65",
+            downloader.resolveUserAgentForStreamUrl("https://rr1.googlevideo.com/videoplayback?c=ANDROID_VR&id=1"),
+        )
+        assertEquals(
+            "IOS-UA/20.10",
+            downloader.resolveUserAgentForStreamUrl("https://rr1.googlevideo.com/videoplayback?c=IOS&id=2"),
+        )
+        assertEquals(
+            "IOS-UA/20.10",
+            downloader.resolveUserAgentForStreamUrl("https://rr1.googlevideo.com/videoplayback?c=UNKNOWN&id=3"),
+        )
     }
 
     @Test

@@ -112,4 +112,14 @@ class QueueAndCrossfadeLogicTest {
         assertEquals(wired, OutputSwitcherController.selectPreferredOutput(listOf(speaker, wired)))
         assertEquals(AudioOutputType.SPEAKER, OutputSwitcherController.selectPreferredOutput(emptyList()).type)
     }
+
+    @Test
+    fun queueReorderHelperRecoversForwardBackwardAndNoOpMoves() {
+        val base = listOf("a", "b", "c", "d", "e")
+        assertEquals(1 to 3, QueueReorderHelper.findSingleMove(base, listOf("a", "c", "d", "b", "e")))
+        assertEquals(4 to 0, QueueReorderHelper.findSingleMove(base, listOf("e", "a", "b", "c", "d")))
+        assertEquals(null, QueueReorderHelper.findSingleMove(base, base))
+        assertEquals(null, QueueReorderHelper.findSingleMove(listOf("a"), listOf("a")))
+        assertEquals(null, QueueReorderHelper.findSingleMove(base, listOf("a", "b")))
+    }
 }

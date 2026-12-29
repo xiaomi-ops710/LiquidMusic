@@ -62,6 +62,19 @@ class LibraryRepository(
         trackDao.upsertTrack(toInsert.toEntity())
     }
 
+    suspend fun addTracksToLibrary(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        db.inWriteTransaction {
+            val now = clock()
+            tracks.distinctBy { it.id }.forEach { track ->
+                if (trackDao.getTrackById(track.id) == null) {
+                    val toInsert = if (track.addedAt > 0L) track else track.copy(addedAt = now)
+                    trackDao.upsertTrack(toInsert.toEntity())
+                }
+            }
+        }
+    }
+
     suspend fun upsertLibraryTrack(track: Track) {
         val toInsert = if (track.addedAt > 0L) track else track.copy(addedAt = clock())
         trackDao.upsertTrack(toInsert.toEntity())
@@ -231,6 +244,64 @@ class LibraryRepository(
                     addedAt = now,
                 ),
             )
+        }
+    }
+
+    suspend fun addTracksToPlaylist(playlistId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        db.inWriteTransaction {
+            val now = clock()
+            var nextPos = playlistDao.getMaxPosition(playlistId) + 1
+            val existingIds = playlistDao.getPlaylistItems(playlistId).mapTo(mutableSetOf()) { it.trackId }
+            tracks.distinctBy { it.id }.forEach { track ->
+                if (trackDao.getTrackById(track.id) == null) {
+                    val withTime = if (track.addedAt > 0L) track else track.copy(addedAt = now)
+                    trackDao.upsertTrack(withTime.toEntity())
+                }
+                if (existingIds.add(track.id)) {
+                    playlistDao.insertPlaylistItem(
+                        PlaylistItemEntity(
+                            playlistId = playlistId,
+                            trackId = track.id,
+                            position = nextPos++,
+                            addedAt = now,
+                        ),
+                    )
+                }
+            }
+            playlistDao.renamePlaylist(
+                id = playlistId,
+                name = playlistDao.getPlaylistById(playlistId)?.name ?: return@inWriteTransaction,
+                updatedAt = now,
+            )
+        }
+    }
+
+    suspend fun reorderPlaylistTracks(playlistId: String, orderedTrackIds: List<String>) {
+        db.inWriteTransaction {
+            val now = clock()
+            val existingItems = playlistDao.getPlaylistItems(playlistId)
+            val addedAtByTrack = existingItems.associate { it.trackId to it.addedAt }
+            val validIds = existingItems.mapTo(mutableSetOf()) { it.trackId }
+            val reordered = orderedTrackIds
+                .distinct()
+                .filter { it in validIds }
+                .ifEmpty { return@inWriteTransaction }
+
+            playlistDao.deleteAllItemsForPlaylist(playlistId)
+            playlistDao.insertPlaylistItems(
+                reordered.mapIndexed { index, trackId ->
+                    PlaylistItemEntity(
+                        playlistId = playlistId,
+                        trackId = trackId,
+                        position = index,
+                        addedAt = addedAtByTrack[trackId] ?: now,
+                    )
+                },
+            )
+            playlistDao.getPlaylistById(playlistId)?.let { pl ->
+                playlistDao.renamePlaylist(id = playlistId, name = pl.name, updatedAt = now)
+            }
         }
     }
 

@@ -11,6 +11,15 @@ import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
+class YouTubeResolutionExhaustedException(
+    val videoId: String,
+    val stageSummaries: List<String>,
+    cause: Throwable? = null,
+) : IOException(
+    "Unable to resolve playable YouTube audio stream for $videoId: ${stageSummaries.joinToString(" | ")}",
+    cause,
+)
+
 /**
  * Hybrid YouTube search and audio stream repository (architecturally modeled after Metrolist's
  * multi-client / fallback resolution pipeline, cleanly implemented from scratch).
@@ -91,23 +100,34 @@ class YouTubeRepository(
             }
         }
 
+        logger?.yt("Resolving YouTube stream for $videoId (excluded=$excludedClients, forceRefresh=$forceRefresh)")
+        val stageSummaries = mutableListOf<String>()
         var lastError: Throwable? = null
         for (resolver in streamResolvers) {
             try {
                 val resolved = resolver.resolveAudioStream(videoId, excludedClients)
                 if (resolved != null && resolved.url.isNotBlank()) {
                     streamCache[videoId] = resolved
+                    logger?.yt(
+                        "Resolved YouTube stream for $videoId via ${resolver.name} " +
+                            "(client=${resolved.client}, bitrate=${resolved.bitrateKbps}kbps, mime=${resolved.mimeType})",
+                    )
                     return resolved
+                } else {
+                    stageSummaries.add("${resolver.name}: no playable stream")
+                    logger?.warn("YouTube resolver ${resolver.name} returned no playable stream for $videoId")
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
                 lastError = t
+                stageSummaries.add("${resolver.name}: ${t.message ?: t::class.java.simpleName}")
                 logger?.warn("YouTube stream resolve failed via ${resolver.name} for $videoId", t)
             }
         }
 
-        throw IOException("Unable to resolve playable YouTube audio stream for $videoId", lastError)
+        logger?.error("YT", "All YouTube stream resolvers failed for $videoId:", stageSummaries.joinToString(" | "))
+        throw YouTubeResolutionExhaustedException(videoId, stageSummaries, lastError)
     }
 
     fun invalidateStream(videoId: String) {

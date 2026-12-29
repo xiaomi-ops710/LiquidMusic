@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import com.amiami.liquidmusic.data.diagnostics.DiagnosticsLogger
@@ -50,6 +51,20 @@ class AudioCacheManager(
     fun isCached(key: String, position: Long, length: Long): Boolean {
         if (length <= 0L || length == C.LENGTH_UNSET.toLong()) return false
         return runCatching { cache.isCached(key, position, length) }.getOrDefault(false)
+    }
+
+    fun isRangeFullyCached(key: String, position: Long, length: Long): Boolean {
+        if (length > 0L && length != C.LENGTH_UNSET.toLong()) {
+            return isCached(key, position, length)
+        }
+        return runCatching {
+            val contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+            if (contentLength > 0L && contentLength != C.LENGTH_UNSET.toLong() && position < contentLength) {
+                cache.isCached(key, position, contentLength - position)
+            } else {
+                false
+            }
+        }.getOrDefault(false)
     }
 
     fun removeKey(key: String) {

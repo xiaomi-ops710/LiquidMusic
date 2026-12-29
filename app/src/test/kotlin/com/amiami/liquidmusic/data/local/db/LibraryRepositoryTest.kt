@@ -146,6 +146,22 @@ class LibraryRepositoryTest {
         assertTrue(repository.observeLyricOffsets().first().isEmpty())
     }
 
+    @Test
+    fun reorderPlaylistTracksAndBulkAddPreserveIntegrity() = runTest {
+        val t1 = sampleTrack("t1", "One", "A")
+        val t2 = sampleTrack("t2", "Two", "B")
+        val t3 = sampleTrack("t3", "Three", "C")
+        val pl = repository.createPlaylist("Mix", initialTracks = listOf(t1, t2))
+
+        repository.addTracksToPlaylist(pl.id, listOf(t2, t3, t1))
+        val afterBulk = repository.getPlaylists().first { it.id == pl.id }.trackIds
+        assertEquals(listOf("t1", "t2", "t3"), afterBulk)
+
+        repository.reorderPlaylistTracks(pl.id, listOf("t3", "t1", "t2"))
+        val afterReorder = repository.getPlaylists().first { it.id == pl.id }.trackIds
+        assertEquals(listOf("t3", "t1", "t2"), afterReorder)
+    }
+
     private fun sampleTrack(id: String, title: String, artist: String) = Track(
         id = id,
         title = title,

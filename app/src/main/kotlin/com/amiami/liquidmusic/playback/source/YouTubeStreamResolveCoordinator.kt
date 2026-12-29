@@ -23,6 +23,7 @@ class YouTubeStreamResolveCoordinator(
         videoId: String,
         forceRefresh: Boolean = false,
     ): ResolvedAudioStream {
+        lastResolvedClientByVideo.remove(videoId)
         val excludedSnapshot = getExcludedClients(videoId)
         val resolved = youTubeRepository.resolveStream(
             videoId = videoId,
@@ -46,16 +47,19 @@ class YouTubeStreamResolveCoordinator(
             return false
         }
 
+        val failedClient = lastResolvedClientByVideo.remove(videoId)
+        if (failedClient == null) {
+            logger?.warn("YouTube resolution already exhausted before playback for $videoId; aborting retries")
+            return false
+        }
+
         val attempts = (retryCountByVideo[videoId] ?: 0) + 1
         retryCountByVideo[videoId] = attempts
 
-        val failedClient = lastResolvedClientByVideo[videoId]
         val excludedSet = excludedByVideo.computeIfAbsent(videoId) {
             java.util.Collections.synchronizedSet(mutableSetOf())
         }
-        if (failedClient != null) {
-            excludedSet.add(failedClient)
-        }
+        excludedSet.add(failedClient)
         youTubeRepository.invalidateStream(videoId)
 
         val hasRemainingClients = excludedSet.size < YouTubeClientKind.entries.size
@@ -63,7 +67,7 @@ class YouTubeStreamResolveCoordinator(
         val shouldRetry = hasRemainingClients && withinRetryBudget
 
         logger?.warn(
-            "YouTube stream failed for $videoId (client=${failedClient ?: "unknown"}, " +
+            "YouTube stream failed for $videoId (client=$failedClient, " +
                 "attempt=$attempts/$maxRetriesPerVideo, excluded=$excludedSet, retry=$shouldRetry)",
         )
         return shouldRetry

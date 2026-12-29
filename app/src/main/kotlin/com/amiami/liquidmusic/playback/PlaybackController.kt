@@ -83,6 +83,7 @@ class PlaybackController(
     fun togglePlayPause() = dispatch { it.togglePlayPause() }
     fun play() = dispatch { it.play() }
     fun pause() = dispatchIfAttached { it.pause() }
+    fun getLivePositionMs(): Long = engine?.getLivePositionMs() ?: _state.value.positionMs
     fun seekTo(positionMs: Long) = dispatchIfAttached { it.seekTo(positionMs) }
     fun skipNext() = dispatchIfAttached { it.skipNext() }
     fun skipPrevious() = dispatchIfAttached { it.skipPrevious() }

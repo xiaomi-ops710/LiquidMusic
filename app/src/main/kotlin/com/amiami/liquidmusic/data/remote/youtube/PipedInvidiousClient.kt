@@ -10,6 +10,9 @@ import com.amiami.liquidmusic.data.remote.raceFirstSuccess
 import com.amiami.liquidmusic.domain.model.ResolvedAudioStream
 import com.amiami.liquidmusic.domain.model.Track
 import com.amiami.liquidmusic.domain.model.YouTubeClientKind
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -20,6 +23,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * Piped & Invidious public instance discovery, racing search, and audio stream fallback client.
@@ -39,6 +43,18 @@ class PipedInvidiousClient(
 
     override val name: String = "Piped/Invidious"
 
+    private val fastHttpClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(7, TimeUnit.SECONDS)
+        .build()
+
+    private val directoryHttpClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(3, TimeUnit.SECONDS)
+        .build()
+
     @Volatile
     private var memoryCache: YouTubeInstancesCache? = null
 
@@ -54,19 +70,25 @@ class PipedInvidiousClient(
                 return it
             }
 
-        val discoveredPiped = pipedDirectoryUrl?.let { url ->
-            runCatching {
-                val raw = httpClient.getText(url, logger = logger)
-                parsePipedDirectory(raw)
-            }.getOrDefault(emptyList())
-        }.orEmpty()
-
-        val discoveredInvidious = invidiousDirectoryUrl?.let { url ->
-            runCatching {
-                val raw = httpClient.getText(url, logger = logger)
-                parseInvidiousDirectory(raw)
-            }.getOrDefault(emptyList())
-        }.orEmpty()
+        val (discoveredPiped, discoveredInvidious) = coroutineScope {
+            val pipedDef = async {
+                pipedDirectoryUrl?.let { url ->
+                    runCatching {
+                        val raw = directoryHttpClient.getText(url, logger = logger)
+                        parsePipedDirectory(raw)
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val invDef = async {
+                invidiousDirectoryUrl?.let { url ->
+                    runCatching {
+                        val raw = directoryHttpClient.getText(url, logger = logger)
+                        parseInvidiousDirectory(raw)
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            pipedDef.await() to invDef.await()
+        }
 
         val merged = YouTubeInstancesCache(
             fetchedAtMs = now,
@@ -103,22 +125,47 @@ class PipedInvidiousClient(
         excludedClients: Set<YouTubeClientKind>,
     ): ResolvedAudioStream? {
         val instances = getInstances()
+        var attemptedAny = false
+        var pipedError: Throwable? = null
+        var invError: Throwable? = null
 
         if (YouTubeClientKind.PIPED !in excludedClients && instances.piped.isNotEmpty()) {
-            val pipedResult = runCatching { resolveViaPiped(instances.piped, videoId) }.getOrNull()
-            if (pipedResult != null) return pipedResult
+            attemptedAny = true
+            try {
+                val pipedResult = resolveViaPiped(instances.piped, videoId)
+                logger?.yt("Piped stream resolve ok for $videoId (${pipedResult.bitrateKbps} kbps)")
+                return pipedResult
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                pipedError = t
+                logger?.warn("Piped stream resolve failed for $videoId", t)
+            }
         }
         if (YouTubeClientKind.INVIDIOUS !in excludedClients && instances.invidious.isNotEmpty()) {
-            val invResult = runCatching { resolveViaInvidious(instances.invidious, videoId) }.getOrNull()
-            if (invResult != null) return invResult
+            attemptedAny = true
+            try {
+                val invResult = resolveViaInvidious(instances.invidious, videoId)
+                logger?.yt("Invidious stream resolve ok for $videoId (${invResult.bitrateKbps} kbps)")
+                return invResult
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                invError = t
+                logger?.warn("Invidious stream resolve failed for $videoId", t)
+            }
         }
-        return null
+        if (!attemptedAny) return null
+        throw IOException(
+            "Piped=${pipedError?.message ?: "skipped"}; Invidious=${invError?.message ?: "skipped"}",
+            invError ?: pipedError,
+        )
     }
 
     private suspend fun searchPiped(instances: List<String>, encodedQuery: String, filter: String): List<Track> {
         val urls = instances.map { "$it/search?q=$encodedQuery&filter=$filter" }
         return raceFirstSuccess(urls) { url ->
-            val raw = httpClient.getText(url, logger = logger)
+            val raw = fastHttpClient.getText(url, logger = logger)
             val parsed = parsePipedSearch(raw)
             if (parsed.isEmpty()) throw IOException("Empty Piped search result")
             parsed
@@ -128,7 +175,7 @@ class PipedInvidiousClient(
     private suspend fun searchInvidious(instances: List<String>, encodedQuery: String): List<Track> {
         val urls = instances.map { "$it/api/v1/search?q=$encodedQuery&type=video" }
         return raceFirstSuccess(urls) { url ->
-            val raw = httpClient.getText(url, logger = logger)
+            val raw = fastHttpClient.getText(url, logger = logger)
             val parsed = parseInvidiousSearch(raw)
             if (parsed.isEmpty()) throw IOException("Empty Invidious search result")
             parsed
@@ -138,7 +185,7 @@ class PipedInvidiousClient(
     private suspend fun resolveViaPiped(instances: List<String>, videoId: String): ResolvedAudioStream {
         val urls = instances.map { "$it/streams/$videoId" }
         return raceFirstSuccess(urls) { url ->
-            val raw = httpClient.getText(url, logger = logger)
+            val raw = fastHttpClient.getText(url, logger = logger)
             parsePipedStream(raw, videoId) ?: throw IOException("No playable Piped audio stream")
         }
     }
@@ -146,7 +193,7 @@ class PipedInvidiousClient(
     private suspend fun resolveViaInvidious(instances: List<String>, videoId: String): ResolvedAudioStream {
         return raceFirstSuccess(instances) { base ->
             val url = "$base/api/v1/videos/$videoId?local=true"
-            val raw = httpClient.getText(url, logger = logger)
+            val raw = fastHttpClient.getText(url, logger = logger)
             parseInvidiousStream(raw, base, videoId) ?: throw IOException("No playable Invidious audio stream")
         }
     }

@@ -14,7 +14,12 @@ data class Album(
     val collectionId: String? = null,
     val archiveIdentifier: String? = null,
     val trackCount: Int = 0,
-)
+) {
+    /** Numeric iTunes collectionId with any `"ialbum:"` prefix safely stripped. */
+    val resolvedCollectionId: String
+        get() = collectionId?.takeIf { it.isNotBlank() }?.removePrefix("ialbum:")
+            ?: id.removePrefix("ialbum:")
+}
 
 /**
  * Artist summary used across library and online artist pages.

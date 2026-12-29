@@ -3,6 +3,8 @@ package com.amiami.liquidmusic.data.repository
 import com.amiami.liquidmusic.data.remote.sources.AudiusClient
 import com.amiami.liquidmusic.data.remote.sources.ItunesClient
 import com.amiami.liquidmusic.domain.model.Track
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import java.util.Locale
 import kotlin.random.Random
@@ -14,6 +16,7 @@ data class RadioStationResult(
 
 /**
  * Generates shuffled radio stations and personal mix queues.
+ * Queries Audius and iTunes in parallel with bounded timeouts so slow providers never stall playback.
  * Mirrors `station()` in `legacy-web/app.js` (Audius first, falling back to iTunes when < 5 tracks).
  */
 class RadioRepository(
@@ -30,13 +33,20 @@ class RadioRepository(
             term.trim()
         }
 
-        val audiusTracks = runCatching { audiusClient.searchTracks(resolvedTerm, limit = 40) }
-            .getOrDefault(emptyList())
+        val (audiusTracks, itunesTracks) = coroutineScope {
+            val audiusDeferred = async {
+                runCatching { audiusClient.searchTracks(resolvedTerm, limit = 40) }.getOrDefault(emptyList())
+            }
+            val itunesDeferred = async {
+                runCatching { itunesClient.searchSongs(resolvedTerm, limit = 50) }.getOrDefault(emptyList())
+            }
+            audiusDeferred.await() to itunesDeferred.await()
+        }
 
         val sourceTracks = if (audiusTracks.size >= MIN_AUDIUS_TRACKS) {
             audiusTracks
         } else {
-            itunesClient.searchSongs(resolvedTerm, limit = 50)
+            itunesTracks
         }
 
         return RadioStationResult(

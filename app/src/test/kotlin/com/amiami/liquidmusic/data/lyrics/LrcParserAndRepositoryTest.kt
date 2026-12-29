@@ -163,4 +163,108 @@ class LrcParserAndRepositoryTest {
         assertEquals("Start\nWay past duration", lyrics.plain)
         assertTrue(server.takeRequest().path!!.startsWith("/api/get?"))
     }
+
+    @Test
+    fun binarySearchHandlesAllBoundaryTimestampsDuplicatesAndOffsets() {
+        val lines = listOf(
+            com.amiami.liquidmusic.domain.model.LyricLine(0.0, "Intro", isInterlude = true),
+            com.amiami.liquidmusic.domain.model.LyricLine(5.0, "Line 1"),
+            com.amiami.liquidmusic.domain.model.LyricLine(10.0, "Line 2a"),
+            com.amiami.liquidmusic.domain.model.LyricLine(10.0, "Line 2b"),
+            com.amiami.liquidmusic.domain.model.LyricLine(20.0, "Line 3"),
+        )
+
+        assertEquals(-1, LrcParser.activeLineIndex(emptyList(), positionSec = 5.0))
+        // Before first line (even with +0.25s lead)
+        assertEquals(-1, LrcParser.activeLineIndex(lines, positionSec = -1.0))
+        // Exact boundary for Line 1: 4.75 + 0.25 = 5.00
+        assertEquals(0, LrcParser.activeLineIndex(lines, positionSec = 4.74))
+        assertEquals(1, LrcParser.activeLineIndex(lines, positionSec = 4.75))
+        // Between Line 1 and Line 2
+        assertEquals(1, LrcParser.activeLineIndex(lines, positionSec = 9.74))
+        // Duplicate timestamp picks the rightmost matching line (index 3)
+        assertEquals(3, LrcParser.activeLineIndex(lines, positionSec = 9.75))
+        // Positive / negative user offsets (±0.1s, ±0.5s)
+        assertEquals(0, LrcParser.activeLineIndex(lines, positionSec = 4.80, offsetSec = -0.1))
+        assertEquals(1, LrcParser.activeLineIndex(lines, positionSec = 4.70, offsetSec = +0.1))
+        assertEquals(3, LrcParser.activeLineIndex(lines, positionSec = 19.30, offsetSec = +0.4))
+        assertEquals(4, LrcParser.activeLineIndex(lines, positionSec = 19.30, offsetSec = +0.5))
+        // Past final line
+        assertEquals(4, LrcParser.activeLineIndex(lines, positionSec = 120.0))
+    }
+
+    @Test
+    fun lyricSyncInterpolatorRespectsPlayStateSpeedAndClamps() {
+        // Paused never advances beyond anchor
+        assertEquals(
+            12_000L,
+            LyricSyncInterpolator.computePositionMs(
+                anchorPositionMs = 12_000L,
+                anchorElapsedRealtimeMs = 1_000L,
+                nowElapsedRealtimeMs = 1_500L,
+                isPlaying = false,
+                playbackSpeed = 1.0f,
+                durationMs = 180_000L,
+            ),
+        )
+        // Playing at 1.0x advances smoothly by elapsed delta
+        assertEquals(
+            12_180L,
+            LyricSyncInterpolator.computePositionMs(
+                anchorPositionMs = 12_000L,
+                anchorElapsedRealtimeMs = 1_000L,
+                nowElapsedRealtimeMs = 1_180L,
+                isPlaying = true,
+                playbackSpeed = 1.0f,
+                durationMs = 180_000L,
+            ),
+        )
+        // Playing at 1.5x speed scales elapsed delta
+        assertEquals(
+            12_300L,
+            LyricSyncInterpolator.computePositionMs(
+                anchorPositionMs = 12_000L,
+                anchorElapsedRealtimeMs = 1_000L,
+                nowElapsedRealtimeMs = 1_200L,
+                isPlaying = true,
+                playbackSpeed = 1.5f,
+                durationMs = 180_000L,
+            ),
+        )
+        // Playing at 0.75x speed scales elapsed delta
+        assertEquals(
+            12_150L,
+            LyricSyncInterpolator.computePositionMs(
+                anchorPositionMs = 12_000L,
+                anchorElapsedRealtimeMs = 1_000L,
+                nowElapsedRealtimeMs = 1_200L,
+                isPlaying = true,
+                playbackSpeed = 0.75f,
+                durationMs = 180_000L,
+            ),
+        )
+        // Clamps oversized delta and durationMs ceiling
+        assertEquals(
+            13_000L,
+            LyricSyncInterpolator.computePositionMs(
+                anchorPositionMs = 12_000L,
+                anchorElapsedRealtimeMs = 1_000L,
+                nowElapsedRealtimeMs = 10_000L,
+                isPlaying = true,
+                playbackSpeed = 1.0f,
+                durationMs = 180_000L,
+            ),
+        )
+        assertEquals(
+            12_500L,
+            LyricSyncInterpolator.computePositionMs(
+                anchorPositionMs = 12_400L,
+                anchorElapsedRealtimeMs = 1_000L,
+                nowElapsedRealtimeMs = 1_500L,
+                isPlaying = true,
+                playbackSpeed = 1.0f,
+                durationMs = 12_500L,
+            ),
+        )
+    }
 }

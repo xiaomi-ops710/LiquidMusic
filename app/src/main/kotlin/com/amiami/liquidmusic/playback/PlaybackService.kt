@@ -41,6 +41,7 @@ class PlaybackService : MediaSessionService() {
                     container.offlineDownloadManager.resolveOfflineAudioFile("yt$videoId")
                 }
             },
+            logger = container.diagnosticsLogger,
         )
 
         val engine = PlaybackEngine(
@@ -53,6 +54,7 @@ class PlaybackService : MediaSessionService() {
             audiusClient = container.audiusClient,
             offlineDownloadManager = container.offlineDownloadManager,
             logger = container.diagnosticsLogger,
+            onInvalidateAudioCache = { cacheKey -> container.audioCacheManager.removeKey(cacheKey) },
         )
         engine.restoreResumeStateIfEmpty()
 

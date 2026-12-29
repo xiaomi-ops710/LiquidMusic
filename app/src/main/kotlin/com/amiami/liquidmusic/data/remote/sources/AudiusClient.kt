@@ -40,8 +40,8 @@ class AudiusClient(
         val cleanBase = baseUrl.trimEnd('/')
         return response.data.mapNotNull { dto ->
             val id = dto.id?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val art = dto.artwork?.size480
-                ?: dto.artwork?.size1000
+            val art = dto.artwork?.size1000
+                ?: dto.artwork?.size480
                 ?: dto.artwork?.size150
             Track(
                 id = "au$id",

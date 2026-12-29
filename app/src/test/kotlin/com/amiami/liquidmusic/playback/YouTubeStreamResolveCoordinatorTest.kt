@@ -1,8 +1,10 @@
 package com.amiami.liquidmusic.playback
 
+import androidx.media3.common.PlaybackException
 import com.amiami.liquidmusic.data.remote.youtube.YouTubeDataApiClient
 import com.amiami.liquidmusic.data.remote.youtube.YouTubeStreamResolver
 import com.amiami.liquidmusic.data.repository.YouTubeRepository
+import com.amiami.liquidmusic.data.repository.YouTubeResolutionExhaustedException
 import com.amiami.liquidmusic.domain.model.ResolvedAudioStream
 import com.amiami.liquidmusic.domain.model.YouTubeClientKind
 import com.amiami.liquidmusic.playback.source.YouTubeStreamResolveCoordinator
@@ -12,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class YouTubeStreamResolveCoordinatorTest {
 
@@ -82,5 +85,57 @@ class YouTubeStreamResolveCoordinatorTest {
         coordinator.reset("vid1")
         assertTrue(coordinator.getExcludedClients("vid1").isEmpty())
         assertEquals(YouTubeClientKind.INNER_TUBE_ANDROID_VR, coordinator.resolveForPlayback("vid1").client)
+    }
+
+    @Test
+    fun abortsImmediatelyWhenResolutionFailedBeforeProducingClient() = runTest {
+        val alwaysNull = object : YouTubeStreamResolver {
+            override val name = "AlwaysNull"
+            override suspend fun resolveAudioStream(
+                videoId: String,
+                excludedClients: Set<YouTubeClientKind>,
+            ): ResolvedAudioStream? = null
+        }
+        val repo = YouTubeRepository(
+            dataApiClient = YouTubeDataApiClient(OkHttpClient()),
+            searchProviders = emptyList(),
+            streamResolvers = listOf(alwaysNull),
+        )
+        val coordinator = YouTubeStreamResolveCoordinator(repo, maxRetriesPerVideo = 5)
+
+        // Never resolved -> no retry loop
+        assertFalse(coordinator.markFailedAndShouldRetry("vidX", isRetryableError = true))
+
+        // Failed during resolveForPlayback (throws YouTubeResolutionExhaustedException) -> clears last client -> no retry loop
+        var threw = false
+        try {
+            coordinator.resolveForPlayback("vidX")
+        } catch (_: YouTubeResolutionExhaustedException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertFalse(coordinator.markFailedAndShouldRetry("vidX", isRetryableError = true))
+    }
+
+    @Test
+    fun errorClassifierRejectsExhaustedResolutionAndFormatsJapaneseMessages() {
+        val exhaustedCause = YouTubeResolutionExhaustedException("vid1", listOf("InnerTube: no stream"))
+        val exhaustedError = PlaybackException(
+            "failed",
+            exhaustedCause,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        )
+        assertFalse(PlaybackErrorClassifier.isRetryableYouTubeError(exhaustedError))
+        val exhaustedMsg = PlaybackErrorClassifier.formatUserFacingError(exhaustedError, isYouTube = true)
+        assertTrue(exhaustedMsg.contains("YouTube"))
+
+        val timeoutError = PlaybackException(
+            "timeout",
+            IOException("timeout"),
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        )
+        assertTrue(PlaybackErrorClassifier.isRetryableYouTubeError(timeoutError))
+        assertTrue(PlaybackErrorClassifier.formatUserFacingError(timeoutError, isYouTube = true).contains("ネットワーク"))
+        assertTrue(PlaybackErrorClassifier.isRetryableHttpStatus(403))
     }
 }

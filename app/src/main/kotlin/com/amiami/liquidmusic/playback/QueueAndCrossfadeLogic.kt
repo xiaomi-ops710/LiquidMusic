@@ -1,9 +1,13 @@
 package com.amiami.liquidmusic.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.amiami.liquidmusic.data.repository.YouTubeResolutionExhaustedException
 
 enum class PreviousAction {
     RESTART_CURRENT,
@@ -64,11 +68,38 @@ object CrossfadeEnvelope {
 @OptIn(UnstableApi::class)
 object PlaybackErrorClassifier {
     fun isRetryableYouTubeError(error: PlaybackException): Boolean {
+        if (findCause<YouTubeResolutionExhaustedException>(error) != null) {
+            return false
+        }
         val httpError = findCause<HttpDataSource.InvalidResponseCodeException>(error)
         if (httpError != null) {
             return isRetryableHttpStatus(httpError.responseCode)
         }
         return isRetryableErrorCode(error.errorCode)
+    }
+
+    fun formatUserFacingError(error: PlaybackException, isYouTube: Boolean): String {
+        if (findCause<YouTubeResolutionExhaustedException>(error) != null) {
+            return "YouTube の音声ストリームを取得できませんでした（別の曲をお試しください）"
+        }
+        val httpError = findCause<HttpDataSource.InvalidResponseCodeException>(error)
+        if (httpError != null) {
+            return when (httpError.responseCode) {
+                403 -> if (isYouTube) {
+                    "YouTube 音声の再生が拒否されました (HTTP 403)"
+                } else {
+                    "音声へのアクセスが拒否されました (HTTP 403)"
+                }
+                404, 410 -> "音声ストリームが見つかりませんでした (HTTP ${httpError.responseCode})"
+                else -> "サーバーエラーで再生できませんでした (HTTP ${httpError.responseCode})"
+            }
+        }
+        if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        ) {
+            return "ネットワーク接続を確認してください"
+        }
+        return "再生エラーが発生しました (code=${error.errorCode})"
     }
 
     internal fun isRetryableHttpStatus(statusCode: Int): Boolean =
@@ -77,7 +108,7 @@ object PlaybackErrorClassifier {
     internal fun isRetryableErrorCode(errorCode: Int): Boolean =
         errorCode in RETRYABLE_ERROR_CODES
 
-    private inline fun <reified T : Throwable> findCause(throwable: Throwable?): T? {
+    internal inline fun <reified T : Throwable> findCause(throwable: Throwable?): T? {
         var current = throwable
         while (current != null) {
             if (current is T) return current
@@ -96,4 +127,51 @@ object PlaybackErrorClassifier {
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
         PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
     )
+}
+
+/**
+ * Prevents ExoPlayer from silently retrying unrecoverable resolution failures or HTTP 403/404/410
+ * responses multiple times before [PlaybackEngine] can rotate YouTube clients or surface an error.
+ */
+@OptIn(UnstableApi::class)
+internal class YouTubeAwareLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy(1) {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val ex = loadErrorInfo.exception
+        if (PlaybackErrorClassifier.findCause<YouTubeResolutionExhaustedException>(ex) != null) {
+            return C.TIME_UNSET
+        }
+        val httpError = PlaybackErrorClassifier.findCause<HttpDataSource.InvalidResponseCodeException>(ex)
+        if (httpError != null && httpError.responseCode in NO_EXOPLAYER_RETRY_HTTP_CODES) {
+            return C.TIME_UNSET
+        }
+        return super.getRetryDelayMsFor(loadErrorInfo)
+    }
+
+    companion object {
+        private val NO_EXOPLAYER_RETRY_HTTP_CODES = setOf(403, 404, 410)
+    }
+}
+
+/**
+ * Recovers the single `(fromIndex, toIndex)` move operation from an old and newly reordered list.
+ */
+object QueueReorderHelper {
+    fun <T> findSingleMove(oldList: List<T>, newList: List<T>): Pair<Int, Int>? {
+        if (oldList.size != newList.size || oldList.size < 2) return null
+        val firstDiff = oldList.indices.firstOrNull { oldList[it] != newList[it] } ?: return null
+        val lastDiff = oldList.indices.lastOrNull { oldList[it] != newList[it] } ?: return null
+        if (firstDiff == lastDiff) return null
+
+        // Case 1: item moved forward (firstDiff -> lastDiff)
+        val movedForward = oldList[firstDiff] == newList[lastDiff] &&
+            (firstDiff until lastDiff).all { oldList[it + 1] == newList[it] }
+        if (movedForward) return firstDiff to lastDiff
+
+        // Case 2: item moved backward (lastDiff -> firstDiff)
+        val movedBackward = oldList[lastDiff] == newList[firstDiff] &&
+            (firstDiff until lastDiff).all { oldList[it] == newList[it + 1] }
+        if (movedBackward) return lastDiff to firstDiff
+
+        return null
+    }
 }

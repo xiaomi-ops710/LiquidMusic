@@ -4,14 +4,17 @@ import com.amiami.liquidmusic.data.diagnostics.DiagnosticsLogger
 import com.amiami.liquidmusic.data.remote.NetworkFactory
 import com.amiami.liquidmusic.data.remote.TextParsingUtils
 import com.amiami.liquidmusic.data.remote.postJson
+import com.amiami.liquidmusic.data.remote.raceFirstSuccess
 import com.amiami.liquidmusic.domain.model.ResolvedAudioStream
 import com.amiami.liquidmusic.domain.model.Track
 import com.amiami.liquidmusic.domain.model.YouTubeClientKind
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -22,8 +25,11 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
 
 data class InnerTubeClientProfile(
     val kind: YouTubeClientKind,
@@ -36,6 +42,11 @@ data class InnerTubeClientProfile(
     val supportsPlayer: Boolean,
     val androidSdkVersion: Int? = null,
     val thirdPartyEmbedUrl: String? = null,
+    val deviceMake: String? = null,
+    val deviceModel: String? = null,
+    val osName: String? = null,
+    val osVersion: String? = null,
+    val sendOriginHeaders: Boolean = false,
 )
 
 /**
@@ -56,6 +67,12 @@ class InnerTubeClient(
 ) : YouTubeSearchProvider, YouTubeStreamResolver {
 
     override val name: String = "InnerTube"
+
+    private val fastHttpClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
+        .build()
 
     override suspend fun search(query: String, limit: Int): List<Track> {
         val trimmed = query.trim()
@@ -90,26 +107,40 @@ class InnerTubeClient(
         videoId: String,
         excludedClients: Set<YouTubeClientKind>,
     ): ResolvedAudioStream? {
+        val eligible = profiles.filter { it.supportsPlayer && it.kind !in excludedClients }
+        if (eligible.isEmpty()) return null
+
         val locale = localeProvider()
         val hl = locale.language.ifBlank { "en" }
         val gl = locale.country.ifBlank { if (hl == "ja") "JP" else "US" }
 
-        for (profile in profiles.filter { it.supportsPlayer && it.kind !in excludedClients }) {
-            try {
-                val base = (overrideBaseUrl ?: profile.host).trimEnd('/')
-                val url = "$base/youtubei/v1/player?prettyPrint=false"
-                val payload = buildPlayerPayload(profile, videoId, hl, gl)
-                val raw = httpClient.postJson(url, payload, buildHeaders(profile, base), logger)
-                val stream = parsePlayerResponse(raw, videoId, profile)
-                if (stream != null) {
-                    logger?.yt("InnerTube stream ok via ${profile.clientName} (${stream.bitrateKbps} kbps)")
-                    return stream
+        val failures = ConcurrentLinkedQueue<String>()
+        return try {
+            raceFirstSuccess(eligible) { profile ->
+                try {
+                    val base = (overrideBaseUrl ?: profile.host).trimEnd('/')
+                    val url = "$base/youtubei/v1/player?prettyPrint=false"
+                    val payload = buildPlayerPayload(profile, videoId, hl, gl)
+                    val raw = fastHttpClient.postJson(url, payload, buildHeaders(profile, base), logger)
+                    parsePlayerResponse(raw, videoId, profile)
+                        ?: throw IOException("No direct playable stream from ${profile.clientName}")
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Throwable) {
+                    failures.add("${profile.clientName}: ${e.message ?: e::class.java.simpleName}")
+                    logger?.warn("InnerTube player failed (${profile.clientName}) for $videoId", e)
+                    throw e
                 }
-            } catch (t: Throwable) {
-                logger?.warn("InnerTube player failed (${profile.clientName}) for $videoId", t)
+            }.also { stream ->
+                logger?.yt("InnerTube stream race ok via ${stream.client} (${stream.bitrateKbps} kbps)")
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Throwable) {
+            val summary = failures.joinToString("; ").ifBlank { err.message ?: err::class.java.simpleName }
+            logger?.warn("InnerTube player race yielded no direct stream for $videoId: $summary", err)
+            throw IOException("InnerTube failed ($summary)", err)
         }
-        return null
     }
 
     internal fun parseSearchResponse(rawJson: String, limit: Int = 25): List<Track> {
@@ -125,9 +156,11 @@ class InnerTubeClient(
         profile: InnerTubeClientProfile,
     ): ResolvedAudioStream? {
         val root = json.parseToJsonElement(rawJson) as? JsonObject ?: return null
-        val status = root["playabilityStatus"]?.asObjOrNull()?.str("status")
+        val playability = root["playabilityStatus"]?.asObjOrNull()
+        val status = playability?.str("status")
         if (!status.equals("OK", ignoreCase = true)) {
-            logger?.warn("InnerTube playability=${status ?: "unknown"} (${profile.clientName}) for $videoId")
+            val reason = playability?.str("reason").orEmpty()
+            logger?.warn("InnerTube playability=${status ?: "unknown"} reason=$reason (${profile.clientName}) for $videoId")
             return null
         }
 
@@ -137,14 +170,21 @@ class InnerTubeClient(
             .filter { fmt ->
                 val mime = fmt.str("mimeType").orEmpty()
                 val directUrl = fmt.str("url")
-                mime.startsWith("audio/", ignoreCase = true) && !directUrl.isNullOrBlank()
+                val hasDrm = fmt["drmFamilies"] != null
+                val isOtf = fmt.str("type").equals("FORMAT_STREAM_TYPE_OTF", ignoreCase = true)
+                mime.startsWith("audio/", ignoreCase = true) &&
+                    !directUrl.isNullOrBlank() &&
+                    !hasDrm &&
+                    !isOtf
             }
 
-        if (directAudio.isEmpty()) return null
-
-        // Prefer audio/mp4 (AAC) or audio/webm (Opus) at highest bitrate for Media3 ExoPlayer.
+        // Prefer default audio track, then audio/mp4 (AAC) or audio/webm (Opus), then highest bitrate.
         val best = directAudio.maxWithOrNull(
             compareBy<JsonObject>(
+                { fmt ->
+                    val audioTrack = fmt["audioTrack"]?.asObjOrNull()
+                    if (audioTrack == null || (audioTrack["audioIsDefault"] as? JsonPrimitive)?.booleanOrNull == true) 1 else 0
+                },
                 { fmt ->
                     val mime = fmt.str("mimeType").orEmpty().lowercase()
                     when {
@@ -155,7 +195,29 @@ class InnerTubeClient(
                 },
                 { fmt -> fmt.intVal("bitrate") ?: fmt.intVal("averageBitrate") ?: 0 },
             ),
-        ) ?: return null
+        ) ?: run {
+            val formats = streamingData["formats"]?.asArrayOrNull().orEmpty()
+            val progressive = formats.mapNotNull { it.asObjOrNull() }
+                .filter { fmt ->
+                    val mime = fmt.str("mimeType").orEmpty().lowercase()
+                    val directUrl = fmt.str("url")
+                    val hasDrm = fmt["drmFamilies"] != null
+                    val isOtf = fmt.str("type").equals("FORMAT_STREAM_TYPE_OTF", ignoreCase = true)
+                    val hasAudio = fmt.str("audioQuality") != null ||
+                        mime.startsWith("audio/") ||
+                        "mp4a" in mime
+                    !directUrl.isNullOrBlank() && !hasDrm && !isOtf && hasAudio
+                }
+            if (progressive.isEmpty()) {
+                logger?.warn(
+                    "InnerTube (${profile.clientName}) returned no direct audio for $videoId " +
+                        "(adaptive=${adaptive.size}, formats=${formats.size})",
+                )
+                return null
+            }
+            progressive.maxByOrNull { fmt -> fmt.intVal("bitrate") ?: fmt.intVal("averageBitrate") ?: 0 }
+                ?: return null
+        }
 
         val streamUrl = best.str("url") ?: return null
         val bitrateBps = best.intVal("bitrate") ?: best.intVal("averageBitrate") ?: 0
@@ -273,7 +335,7 @@ class InnerTubeClient(
         }
     }.toString()
 
-    private fun buildPlayerPayload(
+    internal fun buildPlayerPayload(
         profile: InnerTubeClientProfile,
         videoId: String,
         hl: String,
@@ -295,6 +357,10 @@ class InnerTubeClient(
             put("clientVersion", profile.clientVersion)
             put("hl", hl)
             put("gl", gl)
+            profile.deviceMake?.let { put("deviceMake", it) }
+            profile.deviceModel?.let { put("deviceModel", it) }
+            profile.osName?.let { put("osName", it) }
+            profile.osVersion?.let { put("osVersion", it) }
             profile.androidSdkVersion?.let { put("androidSdkVersion", it) }
         }
         profile.thirdPartyEmbedUrl?.let { embedUrl ->
@@ -304,13 +370,15 @@ class InnerTubeClient(
         }
     }
 
-    private fun buildHeaders(profile: InnerTubeClientProfile, base: String): Map<String, String> = mapOf(
-        "User-Agent" to profile.userAgent,
-        "X-YouTube-Client-Name" to profile.clientNameHeaderId,
-        "X-YouTube-Client-Version" to profile.clientVersion,
-        "Origin" to base,
-        "Referer" to "$base/",
-    )
+    internal fun buildHeaders(profile: InnerTubeClientProfile, base: String): Map<String, String> = buildMap {
+        put("User-Agent", profile.userAgent)
+        put("X-YouTube-Client-Name", profile.clientNameHeaderId)
+        put("X-YouTube-Client-Version", profile.clientVersion)
+        if (profile.sendOriginHeaders) {
+            put("Origin", base)
+            put("Referer", "$base/")
+        }
+    }
 
     private fun extractExpireEpochMs(url: String): Long? {
         val query = runCatching { URI(url).rawQuery }.getOrNull() ?: return null
@@ -344,24 +412,33 @@ class InnerTubeClient(
             InnerTubeClientProfile(
                 kind = YouTubeClientKind.INNER_TUBE_ANDROID_VR,
                 clientName = "ANDROID_VR",
-                clientVersion = "1.61.48",
+                clientVersion = "1.65.10",
                 clientNameHeaderId = "28",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                 host = "https://youtubei.googleapis.com",
                 supportsSearch = false,
                 supportsPlayer = true,
                 androidSdkVersion = 32,
+                deviceMake = "Oculus",
+                deviceModel = "Quest 3",
+                osName = "Android",
+                osVersion = "12L",
+                sendOriginHeaders = false,
             ),
             InnerTubeClientProfile(
-                kind = YouTubeClientKind.INNER_TUBE_ANDROID_MUSIC,
-                clientName = "ANDROID_MUSIC",
-                clientVersion = "7.27.52",
-                clientNameHeaderId = "21",
-                userAgent = "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US; Pixel 8) gzip",
-                host = "https://music.youtube.com",
-                supportsSearch = true,
+                kind = YouTubeClientKind.INNER_TUBE_IOS,
+                clientName = "IOS",
+                clientVersion = "20.10.4",
+                clientNameHeaderId = "5",
+                userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                host = "https://youtubei.googleapis.com",
+                supportsSearch = false,
                 supportsPlayer = true,
-                androidSdkVersion = 34,
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82",
+                sendOriginHeaders = false,
             ),
             InnerTubeClientProfile(
                 kind = YouTubeClientKind.INNER_TUBE_TV_EMBEDDED,
@@ -373,6 +450,23 @@ class InnerTubeClient(
                 supportsSearch = false,
                 supportsPlayer = true,
                 thirdPartyEmbedUrl = "https://www.youtube.com/",
+                sendOriginHeaders = true,
+            ),
+            InnerTubeClientProfile(
+                kind = YouTubeClientKind.INNER_TUBE_ANDROID_MUSIC,
+                clientName = "ANDROID_MUSIC",
+                clientVersion = "7.27.52",
+                clientNameHeaderId = "21",
+                userAgent = "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 14; en_US; Pixel 8) gzip",
+                host = "https://music.youtube.com",
+                supportsSearch = true,
+                supportsPlayer = true,
+                androidSdkVersion = 34,
+                deviceMake = "Google",
+                deviceModel = "Pixel 8",
+                osName = "Android",
+                osVersion = "14",
+                sendOriginHeaders = false,
             ),
             InnerTubeClientProfile(
                 kind = YouTubeClientKind.INNER_TUBE_WEB_REMIX,
@@ -383,6 +477,7 @@ class InnerTubeClient(
                 host = "https://music.youtube.com",
                 supportsSearch = true,
                 supportsPlayer = false,
+                sendOriginHeaders = true,
             ),
         )
     }

@@ -34,7 +34,7 @@ object LiquidMusicIcons {
         d: String,
         fill: Boolean = false,
         stroke: Boolean = false,
-        strokeWidth: Float = 2f,
+        strokeWidth: Float = 1.7f,
         fillAlpha: Float = 1f,
         evenOdd: Boolean = false,
     ) {
@@ -337,7 +337,7 @@ object LiquidMusicIcons {
 
     val QueueList: ImageVector by lazy {
         icon("QueueList") {
-            svgPath("M9.2 6.5h11M9.2 12h11M9.2 17.5h11", stroke = true)
+            svgPath("M9.2 6.5h11M9.2 12h11M9.2 17.5h11", stroke = true, strokeWidth = 1.95f)
             svgPath("M3.4,6.5 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0 Z", fill = true)
             svgPath("M3.4,12 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0 Z", fill = true)
             svgPath("M3.4,17.5 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0 Z", fill = true)
@@ -346,29 +346,29 @@ object LiquidMusicIcons {
 
     val Plnote: ImageVector by lazy {
         icon("Plnote") {
-            svgPath("M3.2 6.6h11.2M3.2 11.7h7.6M3.2 16.8h5.4", stroke = true, strokeWidth = 1.95f)
+            svgPath("M3.2 6.6h11.2M3.2 11.7h7.6M3.2 16.8h5.4", stroke = true, strokeWidth = 1.7f)
             svgPath("M13.55,17.2 a2.45,2.45 0 1,0 4.9,0 a2.45,2.45 0 1,0 -4.9,0 Z", fill = true)
-            svgPath("M18.45 17.2V6.6l3.4-.9", stroke = true, strokeWidth = 1.95f)
+            svgPath("M18.45 17.2V6.6l3.4-.9", stroke = true, strokeWidth = 1.7f)
         }
     }
 
     val Pladd: ImageVector by lazy {
         icon("Pladd") {
-            svgPath("M3.3 7h9.4M3.3 12h6.8M3.3 17h9.4", stroke = true, strokeWidth = 1.95f)
+            svgPath("M3.3 7h9.4M3.3 12h6.8M3.3 17h9.4", stroke = true, strokeWidth = 1.7f)
             svgPath("M17.5 8.5v7M14 12h7", stroke = true)
         }
     }
 
     val Playnext: ImageVector by lazy {
         icon("Playnext") {
-            svgPath("M10.5 6.8H20.5M3.5 12H20.5M3.5 17.2H20.5", stroke = true, strokeWidth = 1.95f)
+            svgPath("M10.5 6.8H20.5M3.5 12H20.5M3.5 17.2H20.5", stroke = true, strokeWidth = 1.7f)
             svgPath("M3.5 4.2 8.4 7l-4.9 2.8z", fill = true)
         }
     }
 
     val Playlast: ImageVector by lazy {
         icon("Playlast") {
-            svgPath("M3.5 6.8H20.5M3.5 12H20.5M10.5 17.2H20.5", stroke = true, strokeWidth = 1.95f)
+            svgPath("M3.5 6.8H20.5M3.5 12H20.5M10.5 17.2H20.5", stroke = true, strokeWidth = 1.7f)
             svgPath("M3.5 14.4 8.4 17.2l-4.9 2.8z", fill = true)
         }
     }
@@ -464,7 +464,7 @@ object LiquidMusicIcons {
 
     val Xfade: ImageVector by lazy {
         icon("Xfade") {
-            svgPath("M3.5 6.5c5.5 0 6 11 17 11M3.5 17.5c5.5 0 6-11 17-11", stroke = true, strokeWidth = 2.1f)
+            svgPath("M3.5 6.5c5.5 0 6 11 17 11M3.5 17.5c5.5 0 6-11 17-11", stroke = true, strokeWidth = 1.75f)
         }
     }
 
@@ -617,6 +617,68 @@ object LiquidMusicIcons {
         }
     }
 
+    val PlaybackDevice: ImageVector by lazy {
+        icon("PlaybackDevice") {
+            // 3 concentric open arcs centered at (12, 12.2) surrounding the bottom rounded triangle
+            svgPath("M9.2 14.9 A 3.9,3.9 0 1 1 14.8,14.9", stroke = true, strokeWidth = 1.65f)
+            svgPath("M7.0 16.9 A 6.8,6.8 0 1 1 17.0,16.9", stroke = true, strokeWidth = 1.65f)
+            svgPath("M4.8 18.8 A 9.7,9.7 0 1 1 19.2,18.8", stroke = true, strokeWidth = 1.65f)
+            // Softly rounded upward-pointing solid triangle
+            svgPath(
+                "M11.15 14.25 Q12 13.05 12.85 14.25 L16.95 19.4 Q17.6 20.25 16.55 20.25 L7.45 20.25 Q6.4 20.25 7.05 19.4 Z",
+                fill = true,
+            )
+        }
+    }
+
+    val TransportPlay: ImageVector by lazy {
+        icon("TransportPlay") {
+            svgPath(
+                "M6.0 5.65 Q6.0 3.7 7.68 4.68 L19.15 11.02 Q20.82 12.0 19.15 12.98 L7.68 19.32 Q6.0 20.3 6.0 18.35 Z",
+                fill = true,
+            )
+        }
+    }
+
+    val TransportPause: ImageVector by lazy {
+        icon("TransportPause") {
+            svgPath(
+                "M7.0 4.2 H8.2 A1.6,1.6 0 0 1 9.8,5.8 V18.2 A1.6,1.6 0 0 1 8.2,19.8 H7.0 A1.6,1.6 0 0 1 5.4,18.2 V5.8 A1.6,1.6 0 0 1 7.0,4.2 Z",
+                fill = true,
+            )
+            svgPath(
+                "M15.8 4.2 H17.0 A1.6,1.6 0 0 1 18.6,5.8 V18.2 A1.6,1.6 0 0 1 17.0,19.8 H15.8 A1.6,1.6 0 0 1 14.2,18.2 V5.8 A1.6,1.6 0 0 1 15.8,4.2 Z",
+                fill = true,
+            )
+        }
+    }
+
+    val TransportBack: ImageVector by lazy {
+        icon("TransportBack") {
+            svgPath(
+                "M10.8 7.05 Q10.8 5.65 9.6 6.38 L2.25 11.05 Q1.05 12.0 2.25 12.95 L9.6 17.62 Q10.8 18.35 10.8 16.95 Z",
+                fill = true,
+            )
+            svgPath(
+                "M21.0 7.05 Q21.0 5.65 19.8 6.38 L12.45 11.05 Q11.25 12.0 12.45 12.95 L19.8 17.62 Q21.0 18.35 21.0 16.95 Z",
+                fill = true,
+            )
+        }
+    }
+
+    val TransportForward: ImageVector by lazy {
+        icon("TransportForward") {
+            svgPath(
+                "M3.0 7.05 Q3.0 5.65 4.2 6.38 L11.55 11.05 Q12.75 12.0 11.55 12.95 L4.2 17.62 Q3.0 18.35 3.0 16.95 Z",
+                fill = true,
+            )
+            svgPath(
+                "M13.2 7.05 Q13.2 5.65 14.4 6.38 L21.75 11.05 Q22.95 12.0 21.75 12.95 L14.4 17.62 Q13.2 18.35 13.2 16.95 Z",
+                fill = true,
+            )
+        }
+    }
+
     val all: Map<String, ImageVector> by lazy {
         linkedMapOf(
             "i-search" to Search,
@@ -698,6 +760,11 @@ object LiquidMusicIcons {
             "i-xcircfill" to Xcircfill,
             "i-checklist" to Checklist,
             "i-albsq" to Albsq,
+            "i-playback-device" to PlaybackDevice,
+            "i-transport-play" to TransportPlay,
+            "i-transport-pause" to TransportPause,
+            "i-transport-back" to TransportBack,
+            "i-transport-fwd" to TransportForward,
         )
     }
 }

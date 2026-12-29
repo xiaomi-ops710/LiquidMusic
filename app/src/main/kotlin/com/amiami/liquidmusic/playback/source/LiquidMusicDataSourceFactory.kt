@@ -12,6 +12,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.amiami.liquidmusic.data.diagnostics.DiagnosticsLogger
 import com.amiami.liquidmusic.data.remote.NetworkFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -35,10 +36,13 @@ class LiquidMusicDataSourceFactory(
     private val resolveCoordinator: YouTubeStreamResolveCoordinator,
     private val offlineFileByTrackId: (String) -> File? = { null },
     private val offlineFileByYouTubeId: (String) -> File? = { null },
+    private val logger: DiagnosticsLogger? = null,
 ) : DataSource.Factory {
 
+    // Use default request properties instead of setUserAgent() so per-request DataSpec
+    // "User-Agent" headers cleanly replace the default without emitting duplicate headers.
     private val okHttpFactory: OkHttpDataSource.Factory = OkHttpDataSource.Factory(httpClient)
-        .setUserAgent(NetworkFactory.DEFAULT_USER_AGENT)
+        .setDefaultRequestProperties(mapOf("User-Agent" to NetworkFactory.DEFAULT_USER_AGENT))
 
     private val cacheDataSourceFactory: CacheDataSource.Factory = CacheDataSource.Factory()
         .setCache(audioCacheManager.cache)
@@ -81,13 +85,9 @@ class LiquidMusicDataSourceFactory(
                 .build()
         }
 
-        // Serve from SimpleCache immediately when the requested byte range is already cached.
-        val probeLength = if (dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.length > 0L) {
-            dataSpec.length
-        } else {
-            CACHE_HIT_PROBE_BYTES
-        }
-        if (audioCacheManager.isCached(cacheKey, dataSpec.position, probeLength)) {
+        // Serve from SimpleCache only when the full requested range (or entire object) is cached.
+        if (audioCacheManager.isRangeFullyCached(cacheKey, dataSpec.position, dataSpec.length)) {
+            logger?.yt("Serving YouTube stream $videoId from SimpleCache (pos=${dataSpec.position})")
             return dataSpec.buildUpon()
                 .setUri("${TrackMediaItemMapper.CACHE_ONLY_YT_BASE_URL}$videoId".toUri())
                 .setKey(cacheKey)
@@ -105,14 +105,11 @@ class LiquidMusicDataSourceFactory(
             throw IOException("Failed to resolve YouTube stream for $videoId", t)
         }
 
+        logger?.yt("Opening YouTube stream $videoId via ${resolved.client} (${resolved.mimeType ?: "audio"})")
         return dataSpec.buildUpon()
             .setUri(resolved.url.toUri())
             .setKey(cacheKey)
             .setHttpRequestHeaders(resolved.headers)
             .build()
-    }
-
-    companion object {
-        private const val CACHE_HIT_PROBE_BYTES = 64L * 1024L
     }
 }
