@@ -13,6 +13,25 @@ import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
 
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * Shared formatter for synced-lyrics timing offset labels inside `TrackContextMenu` and
+ * `LyricOffsetOverlay`.
+ */
+object LyricOffsetFormatter {
+    fun formatOffsetLabel(offsetSec: Double): String =
+        if (abs(offsetSec) < 0.05) {
+            "±0.0秒"
+        } else {
+            String.format(Locale.US, "%+.1f秒", offsetSec)
+        }
+
+    fun formatMenuSubtitle(offsetSec: Double): String =
+        "現在: ${formatOffsetLabel(offsetSec)}"
+}
+
 @Immutable
 data class TrackMenuRequest(
     val track: Track,
@@ -52,6 +71,9 @@ fun TrackContextMenuHost(
     showLyricsAction: Boolean = false,
     isLyricsVisible: Boolean = false,
     onShowLyrics: (() -> Unit)? = null,
+    showLyricTimingAction: Boolean = false,
+    lyricOffsetSec: Double = 0.0,
+    onOpenLyricTiming: (() -> Unit)? = null,
 ) {
     val active = request ?: return
     val context = LocalContext.current
@@ -120,6 +142,8 @@ fun TrackContextMenuHost(
         playlistChildren,
         showLyricsAction,
         isLyricsVisible,
+        showLyricTimingAction,
+        lyricOffsetSec,
     ) {
         buildList {
             // Group 1: Playlist & Queue
@@ -173,6 +197,16 @@ fun TrackContextMenuHost(
                         title = if (isLyricsVisible) "歌詞を閉じる" else "歌詞をすべて表示",
                         systemName = "quote.bubble",
                         onClick = onShowLyrics,
+                    ),
+                )
+            }
+            if (showLyricTimingAction && onOpenLyricTiming != null) {
+                add(
+                    GlasmioCascadingMenuItem(
+                        title = "歌詞タイミング補正",
+                        subtitle = LyricOffsetFormatter.formatMenuSubtitle(lyricOffsetSec),
+                        systemName = "clock",
+                        onClick = onOpenLyricTiming,
                     ),
                 )
             }

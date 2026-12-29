@@ -18,6 +18,7 @@ import com.amiami.liquidmusic.domain.model.NavigationMode
 import com.amiami.liquidmusic.domain.model.ResumeState
 import com.amiami.liquidmusic.domain.model.SearchSource
 import com.amiami.liquidmusic.domain.model.SleepTimerMode
+import com.amiami.liquidmusic.domain.model.SpatialReverbPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -182,6 +183,7 @@ class SettingsDataStore(
         enabled: Boolean? = null,
         preset: EqualizerPreset? = null,
         bandLevelsMb: List<Int>? = null,
+        preampMb: Int? = null,
     ) {
         dataStore.edit { prefs ->
             enabled?.let { prefs[Keys.EQ_ENABLED] = it }
@@ -189,6 +191,7 @@ class SettingsDataStore(
             bandLevelsMb?.let { levels ->
                 prefs[Keys.EQ_BAND_LEVELS] = levels.joinToString(",")
             }
+            preampMb?.let { prefs[Keys.EQ_PREAMP_MB] = it.coerceIn(-1200, 1200) }
         }
     }
 
@@ -209,6 +212,22 @@ class SettingsDataStore(
         dataStore.edit { prefs ->
             enabled?.let { prefs[Keys.LOUDNESS_ENABLED] = it }
             targetGainMb?.let { prefs[Keys.LOUDNESS_TARGET_GAIN_MB] = it.coerceIn(0, 1000) }
+        }
+    }
+
+    suspend fun updateVirtualizer(
+        enabled: Boolean? = null,
+        strength: Int? = null,
+    ) {
+        dataStore.edit { prefs ->
+            enabled?.let { prefs[Keys.VIRTUALIZER_ENABLED] = it }
+            strength?.let { prefs[Keys.VIRTUALIZER_STRENGTH] = it.coerceIn(0, 1000) }
+        }
+    }
+
+    suspend fun updateSpatialReverb(preset: SpatialReverbPreset) {
+        dataStore.edit { prefs ->
+            prefs[Keys.SPATIAL_REVERB_PRESET] = preset.wireValue
         }
     }
 
@@ -344,10 +363,14 @@ class SettingsDataStore(
             ?.split(",")
             ?.mapNotNull { it.trim().toIntOrNull() }
             ?: emptyList(),
+        equalizerPreampMb = (this[Keys.EQ_PREAMP_MB] ?: 0).coerceIn(-1200, 1200),
         bassBoostEnabled = this[Keys.BASS_BOOST_ENABLED] ?: false,
         bassBoostStrength = this[Keys.BASS_BOOST_STRENGTH] ?: 0,
         loudnessEnhancerEnabled = this[Keys.LOUDNESS_ENABLED] ?: false,
         loudnessTargetGainMb = this[Keys.LOUDNESS_TARGET_GAIN_MB] ?: 0,
+        virtualizerEnabled = this[Keys.VIRTUALIZER_ENABLED] ?: false,
+        virtualizerStrength = (this[Keys.VIRTUALIZER_STRENGTH] ?: 0).coerceIn(0, 1000),
+        spatialReverbPreset = SpatialReverbPreset.fromWireValue(this[Keys.SPATIAL_REVERB_PRESET]),
         audioCacheMaxMb = this[Keys.AUDIO_CACHE_MAX_MB] ?: 512,
         autoUpdateCheckEnabled = this[Keys.AUTO_UPDATE_CHECK] ?: true,
         skippedUpdateVersion = this[Keys.SKIPPED_UPDATE_VERSION].orEmpty(),
@@ -396,10 +419,14 @@ class SettingsDataStore(
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_PRESET = stringPreferencesKey("eq_preset")
         val EQ_BAND_LEVELS = stringPreferencesKey("eq_band_levels")
+        val EQ_PREAMP_MB = intPreferencesKey("eq_preamp_mb")
         val BASS_BOOST_ENABLED = booleanPreferencesKey("bass_boost_enabled")
         val BASS_BOOST_STRENGTH = intPreferencesKey("bass_boost_strength")
         val LOUDNESS_ENABLED = booleanPreferencesKey("loudness_enabled")
         val LOUDNESS_TARGET_GAIN_MB = intPreferencesKey("loudness_target_gain_mb")
+        val VIRTUALIZER_ENABLED = booleanPreferencesKey("virtualizer_enabled")
+        val VIRTUALIZER_STRENGTH = intPreferencesKey("virtualizer_strength")
+        val SPATIAL_REVERB_PRESET = stringPreferencesKey("spatial_reverb_preset")
 
         val AUDIO_CACHE_MAX_MB = intPreferencesKey("audio_cache_max_mb")
         val AUTO_UPDATE_CHECK = booleanPreferencesKey("auto_update_check")

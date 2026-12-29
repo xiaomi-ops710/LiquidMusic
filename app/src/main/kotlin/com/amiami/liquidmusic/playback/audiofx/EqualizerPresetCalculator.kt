@@ -9,6 +9,7 @@ import kotlin.math.roundToInt
  */
 object EqualizerPresetCalculator {
     val DEFAULT_BAND_FREQUENCIES_HZ: List<Int> = listOf(60, 230, 910, 3600, 14000)
+    val TEN_BAND_FREQUENCIES_HZ: List<Int> = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
 
     private val PRESET_GAINS_MB: Map<EqualizerPreset, List<Int>> = mapOf(
         EqualizerPreset.FLAT to listOf(0, 0, 0, 0, 0),
@@ -17,6 +18,12 @@ object EqualizerPresetCalculator {
         EqualizerPreset.JAZZ to listOf(300, 200, -150, 200, 350),
         EqualizerPreset.CLASSICAL to listOf(350, 250, 0, 150, 300),
         EqualizerPreset.BASS_BOOST to listOf(600, 400, 100, 0, 0),
+        EqualizerPreset.VOCAL to listOf(-150, 100, 450, 350, 100),
+        EqualizerPreset.EDM to listOf(550, 350, -100, 300, 500),
+        EqualizerPreset.HIP_HOP to listOf(600, 450, 0, 150, 300),
+        EqualizerPreset.ACOUSTIC to listOf(250, 200, 150, 300, 200),
+        EqualizerPreset.TREBLE_BOOST to listOf(0, 0, 100, 400, 600),
+        EqualizerPreset.NIGHT to listOf(-250, 150, 300, 100, -300),
     )
 
     /**

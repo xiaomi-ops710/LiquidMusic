@@ -1,6 +1,7 @@
 package com.amiami.liquidmusic.playback
 
 import com.amiami.liquidmusic.domain.model.EqualizerPreset
+import com.amiami.liquidmusic.domain.model.SpatialReverbPreset
 import com.amiami.liquidmusic.playback.audiofx.EqualizerPresetCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,7 +28,7 @@ class EqualizerPresetCalculatorTest {
 
     @Test
     fun interpolatesLogarithmicallyForNonFiveBandHardware() {
-        val tenBands = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+        val tenBands = EqualizerPresetCalculator.TEN_BAND_FREQUENCIES_HZ
         val bassLevels = EqualizerPresetCalculator.computePresetLevelsMb(
             EqualizerPreset.BASS_BOOST,
             tenBands,
@@ -38,6 +39,32 @@ class EqualizerPresetCalculatorTest {
         assertEquals(600, bassLevels[0])
         assertTrue(bassLevels[2] in 400..600)
         assertEquals(0, bassLevels.last())
+    }
+
+    @Test
+    fun allPresetsInterpolateToTenBandsWithJapaneseLabelsAndWireRoundTrip() {
+        val tenBands = EqualizerPresetCalculator.TEN_BAND_FREQUENCIES_HZ
+        val nonFlatCurves = mutableSetOf<List<Int>>()
+
+        EqualizerPreset.entries.forEach { preset ->
+            assertTrue("Missing Japanese label for $preset", preset.labelJa.isNotBlank())
+            assertEquals(preset, EqualizerPreset.fromWireValue(preset.wireValue))
+            if (preset != EqualizerPreset.CUSTOM) {
+                val curve = EqualizerPresetCalculator.computePresetLevelsMb(preset, tenBands, -1500, 1500)
+                assertEquals(10, curve.size)
+                assertTrue(curve.all { it in -1500..1500 })
+                if (preset != EqualizerPreset.FLAT) {
+                    assertTrue("Expected non-flat curve for $preset", curve.any { it != 0 })
+                    nonFlatCurves.add(curve)
+                }
+            }
+        }
+        assertEquals(EqualizerPreset.entries.size - 2, nonFlatCurves.size)
+
+        SpatialReverbPreset.entries.forEach { reverb ->
+            assertTrue("Missing Japanese label for $reverb", reverb.labelJa.isNotBlank())
+            assertEquals(reverb, SpatialReverbPreset.fromWireValue(reverb.wireValue))
+        }
     }
 
     @Test

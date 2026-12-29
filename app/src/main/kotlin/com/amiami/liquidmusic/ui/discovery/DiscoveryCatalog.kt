@@ -246,7 +246,7 @@ internal fun DiscoveryLargeTitle(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(start = 16.dp, end = 72.dp, top = 2.dp, bottom = 4.dp)
             .graphicsLayer {
                 val p = collapseProgress().coerceIn(0f, 1f)
                 alpha = 1f - p
@@ -254,8 +254,7 @@ internal fun DiscoveryLargeTitle(
                 scaleX = scale
                 scaleY = scale
                 transformOrigin = TransformOrigin(0f, 0.5f)
-            }
-            .padding(top = 2.dp, bottom = 4.dp),
+            },
     ) {
         Text(
             text = title,

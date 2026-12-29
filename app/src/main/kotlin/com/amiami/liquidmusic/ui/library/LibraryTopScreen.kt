@@ -1,7 +1,6 @@
 package com.amiami.liquidmusic.ui.library
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,10 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,8 +33,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,10 +50,7 @@ import dev.liquiddroid.compose.GlassSymbol
 import dev.liquiddroid.compose.LiquidIcon
 import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
-import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioFlingBehavior
-import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
-import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
 
 private data class LibraryNavEntry(
     val route: LiquidMusicRoute,
@@ -69,10 +60,10 @@ private data class LibraryNavEntry(
 )
 
 /**
- * Phase 5/6 Library top screen aligned with the Apple Music reference layout:
- * - Bold large "ライブラリ" title with a unified 2-action glass capsule on the right
- *   (New Playlist / Manage menu: Import Audio, Add URL, New Folder, Equalizer, Hidden Tracks)
- * - Clean full-width monochrome icon category rows with right chevron and text-aligned hairlines
+ * Phase 5/6.5 Library top screen aligned with the Apple Music reference layout:
+ * - Bold large "ライブラリ" title cleared away from the root floating top-right Liquid Glass
+ *   action pill + Settings circle button (hosted by `LiquidMusicAppShell` on `barBackdrop`).
+ * - Clean full-width monochrome icon category rows with right chevron and text-aligned hairlines.
  * - Pinned shortcuts and recently-added 2-column cover grid preserved underneath.
  */
 @Composable
@@ -84,7 +75,6 @@ fun LibraryTopScreen(
     recentTracks: List<Track>,
     topTracks: List<Track>,
     favoriteIds: Set<String>,
-    dislikedIds: Set<String>,
     playlists: List<Playlist>,
     pins: List<PinItem>,
     downloadedOrLocalCount: Int,
@@ -94,18 +84,10 @@ fun LibraryTopScreen(
     onOpenTrackMenu: (Track, Rect) -> Unit,
     onNavigate: (LiquidMusicRoute) -> Unit,
     onUnpin: (String) -> Unit,
-    onRequestCreatePlaylist: () -> Unit,
-    onRequestSafImport: () -> Unit,
-    onRequestAddUrl: () -> Unit,
-    onOpenHiddenTracks: () -> Unit,
     modifier: Modifier = Modifier,
-    onRequestCreateFolder: () -> Unit = {},
-    onOpenEqualizer: () -> Unit = {},
 ) {
     val colors = LocalGlassColors.current
     val accent = MaterialTheme.colorScheme.primary
-    var manageMenuAnchor by remember { mutableStateOf<Rect?>(null) }
-    var manageMenuOpen by remember { mutableStateOf(false) }
 
     val artistCount = remember(libraryTracks) { LibraryUiHelpers.groupByArtist(libraryTracks).size }
     val albumCount = remember(libraryTracks) { LibraryUiHelpers.groupByAlbum(libraryTracks).size }
@@ -195,12 +177,12 @@ fun LibraryTopScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxSize(),
     ) {
-        // Header: large bold "ライブラリ" title + unified 2-action glass capsule on the right
+        // Header: large bold "ライブラリ" title cleared away from the root top-right Liquid Glass pills
         item(key = "lib_title") {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(start = 16.dp, end = 164.dp, top = 2.dp, bottom = 6.dp)
                     .graphicsLayer {
                         val p = collapseProgress().coerceIn(0f, 1f)
                         alpha = 1f - p
@@ -208,10 +190,7 @@ fun LibraryTopScreen(
                         scaleX = scale
                         scaleY = scale
                         transformOrigin = TransformOrigin(0f, 0.5f)
-                    }
-                    .padding(top = 2.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    },
             ) {
                 Text(
                     text = "ライブラリ",
@@ -219,58 +198,7 @@ fun LibraryTopScreen(
                     color = colors.content,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
-                // Unified 2-action translucent capsule (safe inside contentBackdrop; no recursive glass)
-                Row(
-                    modifier = Modifier
-                        .height(42.dp)
-                        .clip(CircleShape)
-                        .background(
-                            colors.content.copy(alpha = if (colors.isDark) 0.12f else 0.07f),
-                        )
-                        .border(
-                            width = 0.75.dp,
-                            color = colors.content.copy(alpha = if (colors.isDark) 0.18f else 0.12f),
-                            shape = CircleShape,
-                        )
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 42.dp, height = 36.dp)
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClickLabel = "新規プレイリストを作成") {
-                                onRequestCreatePlaylist()
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        LiquidIcon(
-                            symbol = GlassSymbol.Vector(LiquidMusicIcons.Pladd),
-                            contentDescription = "新規プレイリスト",
-                            size = 20.dp,
-                            tint = colors.content,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(width = 42.dp, height = 36.dp)
-                            .onGloballyPositioned { manageMenuAnchor = it.boundsInWindow() }
-                            .clip(CircleShape)
-                            .clickable(role = Role.Button, onClickLabel = "ライブラリ管理") {
-                                manageMenuOpen = true
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        LiquidIcon(
-                            symbol = GlassSymbol.Vector(LiquidMusicIcons.Checklist),
-                            contentDescription = "ライブラリ管理",
-                            size = 19.dp,
-                            tint = colors.content,
-                        )
-                    }
-                }
             }
         }
 
@@ -436,60 +364,5 @@ fun LibraryTopScreen(
                 }
             }
         }
-    }
-
-    if (manageMenuOpen) {
-        val menuItems = remember(dislikedIds.size) {
-            buildList {
-                add(
-                    GlasmioCascadingMenuItem(
-                        title = "音声ファイルを取込",
-                        systemName = "arrow.up.doc",
-                        onClick = onRequestSafImport,
-                    ),
-                )
-                add(
-                    GlasmioCascadingMenuItem(
-                        title = "外部 URL を追加",
-                        systemName = "link",
-                        onClick = onRequestAddUrl,
-                    ),
-                )
-                add(
-                    GlasmioCascadingMenuItem(
-                        title = "新規フォルダを作成",
-                        systemName = "folder.badge.plus",
-                        onClick = onRequestCreateFolder,
-                    ),
-                )
-                add(
-                    GlasmioCascadingMenuItem(
-                        title = "イコライザー・音質設定",
-                        systemName = "slider.horizontal.3",
-                        separatorBefore = true,
-                        onClick = onOpenEqualizer,
-                    ),
-                )
-                if (dislikedIds.isNotEmpty()) {
-                    add(
-                        GlasmioCascadingMenuItem(
-                            title = "非表示の曲 (${dislikedIds.size})",
-                            systemName = "eye.slash",
-                            onClick = onOpenHiddenTracks,
-                        ),
-                    )
-                }
-            }
-        }
-        GlasmioCascadingMenu(
-            anchorBounds = manageMenuAnchor,
-            items = menuItems,
-            title = "ライブラリ管理",
-            expandedDescription = "展開済み",
-            collapsedDescription = "折りたたまれました",
-            onDismiss = { manageMenuOpen = false },
-            backdrop = LocalBlurBackdrop.current,
-            useAccentIcons = false,
-        )
     }
 }

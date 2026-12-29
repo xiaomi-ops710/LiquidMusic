@@ -46,14 +46,18 @@ data class AppSettings(
     val crossfadeDurationSec: Float = 3.5f,
     val sleepTimerMode: SleepTimerMode = SleepTimerMode.Off,
 
-    // AudioFX: Equalizer, BassBoost & LoudnessEnhancer (Phase 2)
+    // AudioFX: Equalizer, Preamp, BassBoost, LoudnessEnhancer, Virtualizer & Reverb (Phase 2 / 6.5)
     val equalizerEnabled: Boolean = false,
     val equalizerPreset: EqualizerPreset = EqualizerPreset.FLAT,
     val equalizerBandLevelsMb: List<Int> = emptyList(),
+    val equalizerPreampMb: Int = 0,
     val bassBoostEnabled: Boolean = false,
     val bassBoostStrength: Int = 0,
     val loudnessEnhancerEnabled: Boolean = false,
     val loudnessTargetGainMb: Int = 0,
+    val virtualizerEnabled: Boolean = false,
+    val virtualizerStrength: Int = 0,
+    val spatialReverbPreset: SpatialReverbPreset = SpatialReverbPreset.NONE,
 
     // Audio cache & GitHub Releases auto-update (Phase 2 / Phase 7)
     val audioCacheMaxMb: Int = 512,

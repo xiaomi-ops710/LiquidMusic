@@ -17,9 +17,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -119,6 +121,7 @@ import com.amiami.liquidmusic.ui.discovery.SearchLandingScreen
 import com.amiami.liquidmusic.ui.discovery.SearchResultsScreen
 import com.amiami.liquidmusic.ui.discovery.SearchTriggerPolicy
 import com.amiami.liquidmusic.ui.icons.Heroicons
+import com.amiami.liquidmusic.ui.icons.LiquidMusicIcons
 import com.amiami.liquidmusic.ui.library.FolderDetailScreen
 import com.amiami.liquidmusic.ui.library.LibraryAlbumsScreen
 import com.amiami.liquidmusic.ui.library.LibraryArtistsScreen
@@ -136,6 +139,7 @@ import com.amiami.liquidmusic.ui.navigation.LiquidMusicNavStateSaver
 import com.amiami.liquidmusic.ui.navigation.LiquidMusicRoute
 import com.amiami.liquidmusic.ui.navigation.TopTab
 import com.amiami.liquidmusic.ui.nowplaying.EqualizerOverlay
+import com.amiami.liquidmusic.ui.nowplaying.LyricOffsetOverlay
 import com.amiami.liquidmusic.ui.nowplaying.NowPlayingOverlay
 import com.amiami.liquidmusic.ui.nowplaying.NowPlayingStageMode
 import dev.liquiddroid.compose.GlassRecipe
@@ -182,6 +186,8 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderCollapseState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioHeaderScrollEdgeState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioNavigationScrollState
 import io.github.neoruaa.glasmio.scaffold.rememberGlasmioSearchTransition
+import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
+import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
 import io.github.neoruaa.glasmio.ui.GlasmioTabBar
 import io.github.neoruaa.glasmio.ui.GlasmioTabBarDefaults
@@ -268,6 +274,9 @@ fun LiquidMusicAppShell(
     val playlists by container.libraryRepository.observePlaylists().collectAsState(emptyList())
     val pins by container.libraryRepository.observePins().collectAsState(emptyList())
     val searchHistory by container.libraryRepository.observeSearchHistory().collectAsState(emptyList())
+    val lyricOffsets by remember(container.libraryRepository) {
+        container.libraryRepository.observeLyricOffsets()
+    }.collectAsState(initial = emptyMap())
 
     val artworkLoader = remember(container.httpClient, context) {
         ArtworkImageLoader(container.httpClient, context)
@@ -333,8 +342,11 @@ fun LiquidMusicAppShell(
     var nowPlayingOpen by rememberSaveable { mutableStateOf(false) }
     var nowPlayingStageMode by rememberSaveable { mutableStateOf(NowPlayingStageMode.ARTWORK) }
     var equalizerOpen by rememberSaveable { mutableStateOf(false) }
+    var lyricOffsetOpen by rememberSaveable { mutableStateOf(false) }
     var currentTrackHasLyrics by remember { mutableStateOf(false) }
     var quickSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    var libraryManageMenuOpen by remember { mutableStateOf(false) }
+    var libraryManageMenuAnchor by remember { mutableStateOf<Rect?>(null) }
     var jamendoDialogOpen by rememberSaveable { mutableStateOf(false) }
     var addUrlDialogOpen by rememberSaveable { mutableStateOf(false) }
     var hiddenSheetOpen by rememberSaveable { mutableStateOf(false) }
@@ -1343,7 +1355,6 @@ fun LiquidMusicAppShell(
                                                                         recentTracks = recentTracks,
                                                                         topTracks = topTracks,
                                                                         favoriteIds = favoriteIds,
-                                                                        dislikedIds = dislikedIds,
                                                                         playlists = playlists,
                                                                         pins = pins,
                                                                         downloadedOrLocalCount = dlOrLocalCount,
@@ -1355,15 +1366,6 @@ fun LiquidMusicAppShell(
                                                                         onUnpin = { routeKey ->
                                                                             scope.launch { container.libraryRepository.removePin(routeKey) }
                                                                         },
-                                                                        onRequestCreatePlaylist = {
-                                                                            createPlaylistParentFolderId = null
-                                                                            createPlaylistDialogOpen = true
-                                                                        },
-                                                                        onRequestCreateFolder = { createFolderDialogOpen = true },
-                                                                        onRequestSafImport = { safImportLauncher.launch(arrayOf("audio/*")) },
-                                                                        onRequestAddUrl = { addUrlDialogOpen = true },
-                                                                        onOpenHiddenTracks = { hiddenSheetOpen = true },
-                                                                        onOpenEqualizer = { equalizerOpen = true },
                                                                         modifier = Modifier.nestedScroll(navScrollState.nestedScrollConnection),
                                                                     )
                                                                 }
@@ -1573,53 +1575,121 @@ fun LiquidMusicAppShell(
                 }
             }
 
-            // Root-level unobstructed top-right quick settings button (outside all nested scaffolds & search layers)
+            // Root-level unobstructed top-right Liquid Glass action row (aligned on identical centerline)
             if (!navState.isSearching && !nowPlayingOpen && !quickSettingsOpen && !equalizerOpen) {
+                val showLibraryPill = navState.activeTab == TopTab.LIBRARY && navState.currentStack.size == 1
                 GlasmioBackdropProvider(barBackdrop) {
-                    val settingsInteraction = remember { MutableInteractionSource() }
-                    val pressed by settingsInteraction.collectIsPressedAsState()
-                    val pressScale by animateFloatAsState(
-                        targetValue = if (pressed) 0.90f else 1f,
-                        animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
-                        label = "SettingsBtnScale",
-                    )
-                    Box(
+                    Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .zIndex(20f)
                             .windowInsetsPadding(
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End),
                             )
-                            .padding(top = 6.dp, end = 10.dp)
-                            .size(56.dp)
-                            .graphicsLayer {
-                                scaleX = pressScale
-                                scaleY = pressScale
-                            }
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = settingsInteraction,
-                                indication = null,
-                                role = Role.Button,
-                                onClickLabel = "外観・Liquid Glass 設定",
-                            ) {
-                                haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                                container.diagnosticsLogger.info("QuickSettings button tapped")
-                                quickSettingsOpen = true
-                            },
-                        contentAlignment = Alignment.Center,
+                            .padding(top = 10.dp, end = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        LiquidPane(
-                            recipe = GlassRecipe.RegularSmall,
-                            shape = CircleShape,
-                            modifier = Modifier.size(44.dp),
+                        if (showLibraryPill) {
+                            Box(
+                                modifier = Modifier.height(48.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LiquidPane(
+                                    recipe = GlassRecipe.RegularSmall,
+                                    shape = CircleShape,
+                                    modifier = Modifier.height(44.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .clickable(
+                                                    role = Role.Button,
+                                                    onClickLabel = "新規プレイリストを作成",
+                                                ) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                                    createPlaylistParentFolderId = null
+                                                    createPlaylistDialogOpen = true
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            LiquidIcon(
+                                                symbol = GlassSymbol.Vector(LiquidMusicIcons.Pladd),
+                                                contentDescription = "新規プレイリスト",
+                                                size = 20.dp,
+                                                tint = LocalGlassColors.current.content,
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .onGloballyPositioned { libraryManageMenuAnchor = it.boundsInWindow() }
+                                                .clip(CircleShape)
+                                                .clickable(
+                                                    role = Role.Button,
+                                                    onClickLabel = "ライブラリ管理",
+                                                ) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                                    libraryManageMenuOpen = true
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            LiquidIcon(
+                                                symbol = GlassSymbol.Vector(LiquidMusicIcons.Checklist),
+                                                contentDescription = "ライブラリ管理",
+                                                size = 19.dp,
+                                                tint = LocalGlassColors.current.content,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val settingsInteraction = remember { MutableInteractionSource() }
+                        val pressed by settingsInteraction.collectIsPressedAsState()
+                        val pressScale by animateFloatAsState(
+                            targetValue = if (pressed) 0.90f else 1f,
+                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+                            label = "SettingsBtnScale",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .graphicsLayer {
+                                    scaleX = pressScale
+                                    scaleY = pressScale
+                                }
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = settingsInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = "外観・Liquid Glass 設定",
+                                ) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                    container.diagnosticsLogger.info("QuickSettings button tapped")
+                                    quickSettingsOpen = true
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            LiquidIcon(
-                                symbol = GlassSymbol.Vector(Heroicons.Outline.AdjustmentsHorizontal),
-                                contentDescription = "外観・Liquid Glass 設定",
-                                size = 20.dp,
-                                tint = LocalGlassColors.current.content,
-                            )
+                            LiquidPane(
+                                recipe = GlassRecipe.RegularSmall,
+                                shape = CircleShape,
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                LiquidIcon(
+                                    symbol = GlassSymbol.Vector(Heroicons.Outline.AdjustmentsHorizontal),
+                                    contentDescription = "外観・Liquid Glass 設定",
+                                    size = 20.dp,
+                                    tint = LocalGlassColors.current.content,
+                                )
+                            }
                         }
                     }
                 }
@@ -1643,6 +1713,7 @@ fun LiquidMusicAppShell(
                 reduceMotion = reduceMotion,
                 onDismiss = {
                     menuRequest = null
+                    lyricOffsetOpen = false
                     nowPlayingOpen = false
                 },
                 onTogglePlayPause = ::togglePlayPause,
@@ -1654,6 +1725,14 @@ fun LiquidMusicAppShell(
                     container.playbackController.setShuffle(!cur)
                 },
                 onCycleRepeat = { container.playbackController.cycleRepeatMode() },
+                onToggleAutoplay = {
+                    val cur = container.playbackController.state.value.autoplayEnabled
+                    container.playbackController.setAutoplayEnabled(!cur)
+                },
+                onToggleCrossfade = {
+                    val cur = container.playbackController.state.value.crossfadeEnabled
+                    container.playbackController.setCrossfadeEnabled(!cur)
+                },
                 onToggleFavorite = ::toggleFavorite,
                 onOpenTrackMenu = { tr, bounds -> menuRequest = TrackMenuRequest(tr, bounds) },
                 onGoToArtist = { artist ->
@@ -1661,12 +1740,6 @@ fun LiquidMusicAppShell(
                 },
                 onShowOutputSwitcher = { container.outputSwitcherController.showOutputSwitcher(context) },
                 onOpenEqualizerSheet = { equalizerOpen = true },
-                onAdjustLyricOffset = { trackId, deltaSec ->
-                    scope.launch { container.libraryRepository.adjustLyricOffset(trackId, deltaSec) }
-                },
-                onResetLyricOffset = { trackId ->
-                    scope.launch { container.libraryRepository.resetLyricOffset(trackId) }
-                },
                 onLyricsAvailabilityChanged = { trackId, hasLyrics ->
                     if (trackId == playbackSummary.currentTrackId) {
                         currentTrackHasLyrics = hasLyrics
@@ -1687,7 +1760,28 @@ fun LiquidMusicAppShell(
                 },
             )
 
-            // In-window Liquid Glass Equalizer, BassBoost, and LoudnessEnhancer sheet
+            // Compact live lyrics timing offset overlay (launched from TrackContextMenu)
+            val activeTrackIdForOffset = playbackSummary.currentTrackId
+            val currentLyricOffsetSec = activeTrackIdForOffset?.let { lyricOffsets[it] } ?: 0.0
+            LyricOffsetOverlay(
+                visible = lyricOffsetOpen && nowPlayingOpen && activeTrackIdForOffset != null,
+                backdrop = nowPlayingBackdrop,
+                offsetSec = currentLyricOffsetSec,
+                reduceMotion = reduceMotion,
+                onAdjustOffset = { delta ->
+                    activeTrackIdForOffset?.let { tid ->
+                        scope.launch { container.libraryRepository.adjustLyricOffset(tid, delta) }
+                    }
+                },
+                onResetOffset = {
+                    activeTrackIdForOffset?.let { tid ->
+                        scope.launch { container.libraryRepository.resetLyricOffset(tid) }
+                    }
+                },
+                onDismiss = { lyricOffsetOpen = false },
+            )
+
+            // In-window Liquid Glass Equalizer, Preamp, BassBoost, Loudness, Virtualizer & Reverb sheet
             EqualizerOverlay(
                 visible = equalizerOpen,
                 backdrop = if (nowPlayingOpen) nowPlayingBackdrop else barBackdrop,
@@ -1703,6 +1797,9 @@ fun LiquidMusicAppShell(
                 onSetBandLevel = { idx, levelMb ->
                     container.audioEffectController.setBandLevel(idx, levelMb)
                 },
+                onSetPreampGain = { gainMb ->
+                    container.audioEffectController.setPreampGain(gainMb)
+                },
                 onResetEqualizer = {
                     container.audioEffectController.resetEqualizer()
                 },
@@ -1717,6 +1814,15 @@ fun LiquidMusicAppShell(
                 },
                 onSetLoudnessGain = { gainMb ->
                     container.audioEffectController.setLoudnessTargetGain(gainMb)
+                },
+                onSetVirtualizerEnabled = { enabled ->
+                    container.audioEffectController.setVirtualizerEnabled(enabled)
+                },
+                onSetVirtualizerStrength = { strength ->
+                    container.audioEffectController.setVirtualizerStrength(strength)
+                },
+                onSetSpatialReverbPreset = { preset ->
+                    container.audioEffectController.setSpatialReverbPreset(preset)
                 },
             )
 
@@ -1859,6 +1965,69 @@ fun LiquidMusicAppShell(
                                 nowPlayingStageMode = NowPlayingStageMode.LYRICS
                             }
                         },
+                        showLyricTimingAction = activeMenu.track.id == playbackSummary.currentTrackId &&
+                            (nowPlayingOpen || currentTrackHasLyrics),
+                        lyricOffsetSec = currentLyricOffsetSec,
+                        onOpenLyricTiming = {
+                            nowPlayingOpen = true
+                            nowPlayingStageMode = NowPlayingStageMode.LYRICS
+                            lyricOffsetOpen = true
+                        },
+                    )
+                }
+
+                if (libraryManageMenuOpen) {
+                    val libMenuItems = remember(dislikedIds.size) {
+                        buildList {
+                            add(
+                                GlasmioCascadingMenuItem(
+                                    title = "音声ファイルを取込",
+                                    systemName = "arrow.up.doc",
+                                    onClick = { safImportLauncher.launch(arrayOf("audio/*")) },
+                                ),
+                            )
+                            add(
+                                GlasmioCascadingMenuItem(
+                                    title = "外部 URL を追加",
+                                    systemName = "link",
+                                    onClick = { addUrlDialogOpen = true },
+                                ),
+                            )
+                            add(
+                                GlasmioCascadingMenuItem(
+                                    title = "新規フォルダを作成",
+                                    systemName = "folder.badge.plus",
+                                    onClick = { createFolderDialogOpen = true },
+                                ),
+                            )
+                            add(
+                                GlasmioCascadingMenuItem(
+                                    title = "イコライザー・音質設定",
+                                    systemName = "slider.horizontal.3",
+                                    separatorBefore = true,
+                                    onClick = { equalizerOpen = true },
+                                ),
+                            )
+                            if (dislikedIds.isNotEmpty()) {
+                                add(
+                                    GlasmioCascadingMenuItem(
+                                        title = "非表示の曲 (${dislikedIds.size})",
+                                        systemName = "eye.slash",
+                                        onClick = { hiddenSheetOpen = true },
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    GlasmioCascadingMenu(
+                        anchorBounds = libraryManageMenuAnchor,
+                        items = libMenuItems,
+                        title = "ライブラリ管理",
+                        expandedDescription = "展開済み",
+                        collapsedDescription = "折りたたまれました",
+                        onDismiss = { libraryManageMenuOpen = false },
+                        backdrop = activeModalBackdrop,
+                        useAccentIcons = false,
                     )
                 }
 

@@ -68,19 +68,48 @@ enum class NavigationMode(val wireValue: String) {
     }
 }
 
-enum class EqualizerPreset(val wireValue: String) {
-    FLAT("flat"),
-    ROCK("rock"),
-    POP("pop"),
-    JAZZ("jazz"),
-    CLASSICAL("classical"),
-    BASS_BOOST("bass_boost"),
-    CUSTOM("custom"),
+enum class EqualizerPreset(
+    val wireValue: String,
+    val labelJa: String,
+) {
+    FLAT("flat", "フラット"),
+    ROCK("rock", "ロック"),
+    POP("pop", "ポップ"),
+    JAZZ("jazz", "ジャズ"),
+    CLASSICAL("classical", "クラシック"),
+    BASS_BOOST("bass_boost", "低音ブースト"),
+    VOCAL("vocal", "ボーカル強調"),
+    EDM("edm", "EDM・ダンス"),
+    HIP_HOP("hip_hop", "ヒップホップ"),
+    ACOUSTIC("acoustic", "アコースティック"),
+    TREBLE_BOOST("treble_boost", "高音強調"),
+    NIGHT("night", "夜間リスニング"),
+    CUSTOM("custom", "カスタム"),
     ;
 
     companion object {
         fun fromWireValue(value: String?): EqualizerPreset =
             entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: FLAT
+    }
+}
+
+enum class SpatialReverbPreset(
+    val wireValue: String,
+    val labelJa: String,
+    val platformPreset: Short,
+) {
+    NONE("none", "なし", 0),
+    SMALL_ROOM("small_room", "小部屋", 1),
+    MEDIUM_ROOM("medium_room", "中部屋", 2),
+    LARGE_ROOM("large_room", "大部屋", 3),
+    MEDIUM_HALL("medium_hall", "中ホール", 4),
+    LARGE_HALL("large_hall", "大ホール", 5),
+    PLATE("plate", "プレート", 6),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String?): SpatialReverbPreset =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: NONE
     }
 }
 
