@@ -222,6 +222,17 @@ class BackupManagerTest {
         settingsStore.updateEqualizer(enabled = true, preset = EqualizerPreset.ROCK, bandLevelsMb = listOf(300, 100, -50, 200, 350))
         settingsStore.updateBassBoost(enabled = true, strength = 500)
         settingsStore.updateLoudnessEnhancer(enabled = true, targetGainMb = 450)
+        settingsStore.updateAutoHeadroomEnabled(false)
+        settingsStore.updateLyrics(
+            lyricsFontSizeSp = 27,
+            lyricsAlignment = com.amiami.liquidmusic.domain.model.LyricsAlignment.CENTER,
+            keepScreenOnLyrics = false,
+        )
+        settingsStore.updateLibraryAndNetwork(wifiOnlyStreaming = true, maxPlayHistoryCount = 120)
+        settingsStore.updateYouTubeExtraction(
+            preferredClient = com.amiami.liquidmusic.domain.model.YouTubeClientPreference.ANDROID_VR,
+            autoRotateClients = false,
+        )
 
         val localTrack = Track(
             id = "up_dev_1",
@@ -273,6 +284,14 @@ class BackupManagerTest {
             assertEquals(500, restoredSettings.bassBoostStrength)
             assertTrue(restoredSettings.loudnessEnhancerEnabled)
             assertEquals(450, restoredSettings.loudnessTargetGainMb)
+            assertFalse(restoredSettings.autoHeadroomEnabled)
+            assertEquals(27, restoredSettings.lyricsFontSizeSp)
+            assertEquals(com.amiami.liquidmusic.domain.model.LyricsAlignment.CENTER, restoredSettings.lyricsAlignment)
+            assertFalse(restoredSettings.keepScreenOnLyrics)
+            assertTrue(restoredSettings.wifiOnlyStreaming)
+            assertEquals(120, restoredSettings.maxPlayHistoryCount)
+            assertEquals(com.amiami.liquidmusic.domain.model.YouTubeClientPreference.ANDROID_VR, restoredSettings.youtubePreferredClient)
+            assertFalse(restoredSettings.youtubeAutoRotateClients)
             assertEquals("", restoredSettings.youtubeApiKey)
         } finally {
             targetDb.close()

@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -661,6 +662,11 @@ private fun FavoritesGridTile(
     }
 }
 
+private class PlaylistTileCoordsRef {
+    var coordinates: LayoutCoordinates? = null
+    fun boundsOrNull(): Rect? = coordinates?.takeIf { it.isAttached }?.boundsInWindow()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistGridTile(
@@ -672,16 +678,16 @@ private fun PlaylistGridTile(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalGlassColors.current
-    var tileBounds by remember { mutableStateOf<Rect?>(null) }
-    var dotsBounds by remember { mutableStateOf<Rect?>(null) }
+    val tileCoords = remember { PlaylistTileCoordsRef() }
+    val dotsCoords = remember { PlaylistTileCoordsRef() }
 
     Column(
         modifier = modifier
-            .onGloballyPositioned { tileBounds = it.boundsInWindow() }
+            .onGloballyPositioned { tileCoords.coordinates = it }
             .combinedClickable(
                 role = Role.Button,
                 onClick = onClick,
-                onLongClick = { tileBounds?.let(onOpenMenu) },
+                onLongClick = { tileCoords.boundsOrNull()?.let(onOpenMenu) },
             ),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -705,9 +711,9 @@ private fun PlaylistGridTile(
                     .size(32.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.42f))
-                    .onGloballyPositioned { dotsBounds = it.boundsInWindow() }
+                    .onGloballyPositioned { dotsCoords.coordinates = it }
                     .clickable(role = Role.Button, onClickLabel = "${playlist.name}のメニュー") {
-                        (dotsBounds ?: tileBounds)?.let(onOpenMenu)
+                        (dotsCoords.boundsOrNull() ?: tileCoords.boundsOrNull())?.let(onOpenMenu)
                     },
                 contentAlignment = Alignment.Center,
             ) {

@@ -85,6 +85,8 @@ class PlaybackController(
     fun pause() = dispatchIfAttached { it.pause() }
     fun getLivePositionMs(): Long = engine?.getLivePositionMs() ?: _state.value.positionMs
     fun seekTo(positionMs: Long) = dispatchIfAttached { it.seekTo(positionMs) }
+    fun seekForwardByConfiguredIncrement() = dispatchIfAttached { it.seekForwardByConfiguredIncrement() }
+    fun seekBackwardByConfiguredIncrement() = dispatchIfAttached { it.seekBackwardByConfiguredIncrement() }
     fun skipNext() = dispatchIfAttached { it.skipNext() }
     fun skipPrevious() = dispatchIfAttached { it.skipPrevious() }
     fun addPlayNext(tracks: List<Track>) = dispatch { it.addPlayNext(tracks) }

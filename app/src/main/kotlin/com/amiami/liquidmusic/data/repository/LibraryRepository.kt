@@ -383,11 +383,12 @@ class LibraryRepository(
         }.take(limit)
     }
 
-    suspend fun recordPlay(track: Track) {
+    suspend fun recordPlay(track: Track, maxHistory: Int = MAX_HISTORY_ENTRIES) {
+        val safeLimit = maxHistory.coerceIn(10, 500)
         db.inWriteTransaction {
             val now = clock()
             historyDao.upsertPlayHistory(track.toHistoryEntity(playedAt = now))
-            historyDao.trimPlayHistory(MAX_HISTORY_ENTRIES)
+            historyDao.trimPlayHistory(safeLimit)
             val currentCount = historyDao.getPlayCount(track.id)?.playCount ?: 0
             historyDao.upsertPlayCount(
                 PlayCountEntity(
@@ -397,6 +398,10 @@ class LibraryRepository(
                 ),
             )
         }
+    }
+
+    suspend fun trimPlayHistory(maxHistory: Int) {
+        historyDao.trimPlayHistory(maxHistory.coerceIn(10, 500))
     }
 
     suspend fun clearPlayHistory() {
@@ -411,13 +416,18 @@ class LibraryRepository(
     fun observeSearchHistory(): Flow<List<String>> =
         historyDao.observeSearchHistory().map { list -> list.map { it.query } }
 
-    suspend fun recordSearchQuery(query: String) {
+    suspend fun recordSearchQuery(query: String, maxEntries: Int = MAX_SEARCH_HISTORY_ENTRIES) {
         val trimmed = query.trim()
         if (trimmed.length < 2) return
+        val safeLimit = maxEntries.coerceIn(4, 50)
         db.inWriteTransaction {
             historyDao.upsertSearchHistory(SearchHistoryEntity(query = trimmed, searchedAt = clock()))
-            historyDao.trimSearchHistory(MAX_SEARCH_HISTORY_ENTRIES)
+            historyDao.trimSearchHistory(safeLimit)
         }
+    }
+
+    suspend fun trimSearchHistory(maxEntries: Int) {
+        historyDao.trimSearchHistory(maxEntries.coerceIn(4, 50))
     }
 
     suspend fun removeSearchQuery(query: String) {

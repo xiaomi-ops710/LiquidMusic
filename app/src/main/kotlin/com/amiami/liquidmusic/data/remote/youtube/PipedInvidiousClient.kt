@@ -58,17 +58,19 @@ class PipedInvidiousClient(
     @Volatile
     private var memoryCache: YouTubeInstancesCache? = null
 
-    suspend fun getInstances(): YouTubeInstancesCache {
+    suspend fun getInstances(forceRefresh: Boolean = false): YouTubeInstancesCache {
         val now = clock()
-        memoryCache?.takeIf { now - it.fetchedAtMs < INSTANCE_CACHE_TTL_MS && it.piped.isNotEmpty() }?.let {
-            return it
-        }
-        settingsDataStore?.getYouTubeInstancesCache()
-            ?.takeIf { now - it.fetchedAtMs < INSTANCE_CACHE_TTL_MS && it.piped.isNotEmpty() }
-            ?.let {
-                memoryCache = it
+        if (!forceRefresh) {
+            memoryCache?.takeIf { now - it.fetchedAtMs < INSTANCE_CACHE_TTL_MS && it.piped.isNotEmpty() }?.let {
                 return it
             }
+            settingsDataStore?.getYouTubeInstancesCache()
+                ?.takeIf { now - it.fetchedAtMs < INSTANCE_CACHE_TTL_MS && it.piped.isNotEmpty() }
+                ?.let {
+                    memoryCache = it
+                    return it
+                }
+        }
 
         val (discoveredPiped, discoveredInvidious) = coroutineScope {
             val pipedDef = async {
@@ -96,10 +98,15 @@ class PipedInvidiousClient(
             invidious = (discoveredInvidious + fallbackInvidiousInstances).map { it.trimEnd('/') }.distinct().take(10),
         )
         memoryCache = merged
-        if (discoveredPiped.isNotEmpty() || discoveredInvidious.isNotEmpty()) {
+        if (discoveredPiped.isNotEmpty() || discoveredInvidious.isNotEmpty() || forceRefresh) {
             settingsDataStore?.saveYouTubeInstancesCache(merged)
         }
         return merged
+    }
+
+    suspend fun refreshInstances(): YouTubeInstancesCache {
+        memoryCache = null
+        return getInstances(forceRefresh = true)
     }
 
     override suspend fun search(query: String, limit: Int): List<Track> {

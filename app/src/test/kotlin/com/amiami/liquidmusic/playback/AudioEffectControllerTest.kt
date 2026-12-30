@@ -4,9 +4,7 @@ import com.amiami.liquidmusic.data.local.datastore.InMemoryPreferencesDataStore
 import com.amiami.liquidmusic.data.local.datastore.SettingsDataStore
 import com.amiami.liquidmusic.domain.model.EqualizerPreset
 import com.amiami.liquidmusic.domain.model.SpatialReverbPreset
-import com.amiami.liquidmusic.playback.audiofx.AudioEffectBackend
 import com.amiami.liquidmusic.playback.audiofx.AudioEffectController
-import com.amiami.liquidmusic.playback.audiofx.EqCapabilities
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -18,419 +16,177 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AudioEffectControllerTest {
 
-    private class FakeAudioEffectBackend(
-        val events: MutableList<String>,
-        override val isBassStrengthSupported: Boolean = true,
-        override val isVirtualizerStrengthSupported: Boolean = true,
-        private val virtualizerAcquireSucceeds: Boolean = true,
-    ) : AudioEffectBackend {
-        val eqBands = MutableList(5) { 0 }
-        var acquireEqCount = 0
-        var releaseEqCount = 0
-        var eqActive = false
-            private set
+    @Test
+    fun defaultStateUsesCleanBypassAndSupportsAllFourPcmDspStages() = runTest {
+        val store = SettingsDataStore(InMemoryPreferencesDataStore())
+        val controller = AudioEffectController(settingsDataStore = store, logger = null, scope = backgroundScope)
+        runCurrent()
 
-        var acquireBassCount = 0
-        var releaseBassCount = 0
-        var bassStrength = 0
-            private set
-        var bassActive = false
-            private set
+        val state = controller.state.value
+        val cfg = controller.dspAudioProcessor.currentConfig()
 
-        var acquireLoudCount = 0
-        var releaseLoudCount = 0
-        var loudnessGain = 0
-            private set
-        var loudnessActive = false
-            private set
-
-        var acquireVirtCount = 0
-        var releaseVirtCount = 0
-        var virtualizerStrength = 0
-            private set
-        var virtualizerActive = false
-            private set
-
-        override fun acquireEqualizer(sessionId: Int): EqCapabilities? {
-            acquireEqCount++
-            events.add("eqAcquire:$sessionId")
-            return EqCapabilities(
-                minBandLevelMb = -1500,
-                maxBandLevelMb = 1500,
-                centerFreqsHz = listOf(60, 230, 910, 3600, 14000),
-            )
-        }
-
-        override fun setEqBandLevel(bandIndex: Int, levelMb: Int) {
-            eqBands[bandIndex] = levelMb
-            events.add("eqBand:$bandIndex=$levelMb")
-        }
-
-        override fun setEqEnabled(enabled: Boolean) {
-            eqActive = enabled
-            events.add("eqEnabled:$enabled")
-        }
-
-        override fun releaseEqualizer() {
-            if (acquireEqCount > releaseEqCount) {
-                releaseEqCount++
-                eqActive = false
-                events.add("eqRelease")
-            }
-        }
-
-        override fun acquireBassBoost(sessionId: Int): Boolean {
-            acquireBassCount++
-            events.add("bassAcquire:$sessionId")
-            return true
-        }
-
-        override fun setBassStrength(strength: Int) {
-            bassStrength = strength
-            events.add("bassStrength:$strength")
-        }
-
-        override fun setBassEnabled(enabled: Boolean) {
-            bassActive = enabled
-            events.add("bassEnabled:$enabled")
-        }
-
-        override fun releaseBassBoost() {
-            if (acquireBassCount > releaseBassCount) {
-                releaseBassCount++
-                bassActive = false
-                events.add("bassRelease")
-            }
-        }
-
-        override fun acquireLoudness(sessionId: Int): Boolean {
-            acquireLoudCount++
-            events.add("loudAcquire:$sessionId")
-            return true
-        }
-
-        override fun setLoudnessGain(gainMb: Int) {
-            loudnessGain = gainMb
-            events.add("loudGain:$gainMb")
-        }
-
-        override fun setLoudnessEnabled(enabled: Boolean) {
-            loudnessActive = enabled
-            events.add("loudEnabled:$enabled")
-        }
-
-        override fun releaseLoudness() {
-            if (acquireLoudCount > releaseLoudCount) {
-                releaseLoudCount++
-                loudnessActive = false
-                events.add("loudRelease")
-            }
-        }
-
-        override fun acquireVirtualizer(sessionId: Int): Boolean {
-            acquireVirtCount++
-            events.add("virtAcquire:$sessionId")
-            return virtualizerAcquireSucceeds
-        }
-
-        override fun setVirtualizerStrength(strength: Int) {
-            virtualizerStrength = strength
-            events.add("virtStrength:$strength")
-        }
-
-        override fun setVirtualizerEnabled(enabled: Boolean) {
-            virtualizerActive = enabled
-            events.add("virtEnabled:$enabled")
-        }
-
-        override fun releaseVirtualizer() {
-            if (virtualizerAcquireSucceeds && acquireVirtCount > releaseVirtCount) {
-                releaseVirtCount++
-                virtualizerActive = false
-                events.add("virtRelease")
-            }
-        }
-
-        override fun releaseAll() {
-            releaseEqualizer()
-            releaseBassBoost()
-            releaseLoudness()
-            releaseVirtualizer()
-        }
+        assertTrue(state.autoHeadroomEnabled)
+        assertEquals(1.0f, state.headroomGain, 0.0001f)
+        assertTrue(state.equalizerSupported)
+        assertTrue(state.bassBoostSupported)
+        assertTrue(state.loudnessSupported)
+        assertTrue(state.virtualizerSupported)
+        assertFalse(state.isExtendedBandEngine)
+        assertFalse(state.preampSupported)
+        assertFalse(state.reverbSupported)
+        assertEquals(SpatialReverbPreset.NONE, state.reverbPreset)
+        assertEquals(5, state.bands.size)
+        assertTrue(cfg.isEffectivelyBypassed())
+        assertEquals(1.0f, cfg.headroomLinearGain, 0.0001f)
     }
 
     @Test
-    fun cleanPassthroughCreatesZeroAudioEffectsWhenAllEffectsOff() = runTest {
-        val events = mutableListOf<String>()
+    fun enablingEqBassLoudnessAndVirtualizerUpdatesDspConfigAndClampsLoudnessAt600Mb() = runTest {
         val store = SettingsDataStore(InMemoryPreferencesDataStore())
-        val backend = FakeAudioEffectBackend(events)
-
-        val controller = AudioEffectController(
-            settingsDataStore = store,
-            logger = null,
-            scope = backgroundScope,
-            backendFactory = { backend },
-            rampStepDelayMs = 0L,
-            duckSettleBeforeMs = 0L,
-            duckSettleAfterMs = 0L,
-        )
+        val controller = AudioEffectController(settingsDataStore = store, logger = null, scope = backgroundScope)
         runCurrent()
 
-        controller.attachToAudioSession(41)
-        runCurrent()
-
-        assertEquals(0, backend.acquireEqCount)
-        assertEquals(0, backend.acquireBassCount)
-        assertEquals(0, backend.acquireLoudCount)
-        assertEquals(0, backend.acquireVirtCount)
-        assertTrue("Expected zero DSP calls on clean pass-through: $events", events.isEmpty())
-        assertFalse(controller.state.value.isExtendedBandEngine)
-        assertFalse(controller.state.value.preampSupported)
-        assertFalse(controller.state.value.reverbSupported)
-        assertEquals(SpatialReverbPreset.NONE, controller.state.value.reverbPreset)
-    }
-
-    @Test
-    fun flatEqualizerWhenEnabledCreatesZeroAudioEffectsUntilNonZero() = runTest {
-        val events = mutableListOf<String>()
-        val store = SettingsDataStore(InMemoryPreferencesDataStore())
-        val backend = FakeAudioEffectBackend(events)
-
-        val controller = AudioEffectController(
-            settingsDataStore = store,
-            logger = null,
-            scope = backgroundScope,
-            backendFactory = { backend },
-            rampStepDelayMs = 0L,
-            duckSettleBeforeMs = 0L,
-            duckSettleAfterMs = 0L,
-        )
-        runCurrent()
-
-        controller.attachToAudioSession(42)
-        controller.setEqualizerEnabled(true)
-        runCurrent()
-
-        // Flat EQ needs zero DSP nodes
-        assertEquals(0, backend.acquireEqCount)
-        assertEquals(0, backend.acquireBassCount)
-        assertEquals(0, backend.acquireLoudCount)
-        assertEquals(0, backend.acquireVirtCount)
-
-        // Switching to Rock lazily acquires ONLY Equalizer
         controller.setEqualizerPreset(EqualizerPreset.ROCK)
+        controller.setEqualizerEnabled(true)
+        controller.setBassBoostStrength(700)
+        controller.setBassBoostEnabled(true)
+        controller.setLoudnessTargetGain(1200) // must clamp safely to 600 mB (+6.0 dB)
+        controller.setLoudnessEnhancerEnabled(true)
+        controller.setVirtualizerStrength(600)
+        controller.setVirtualizerEnabled(true)
         runCurrent()
 
-        assertEquals(1, backend.acquireEqCount)
-        assertEquals(0, backend.acquireBassCount)
-        assertEquals(0, backend.acquireLoudCount)
-        assertEquals(0, backend.acquireVirtCount)
-        assertTrue(backend.eqActive)
-        assertEquals(listOf(450, 250, -100, 300, 450), backend.eqBands)
-    }
+        val state = controller.state.value
+        val cfg = controller.dspAudioProcessor.currentConfig()
 
-    @Test
-    fun equalizerDisableRampsToZeroThenDucksAndReleasesHardware() = runTest {
-        val events = mutableListOf<String>()
-        val store = SettingsDataStore(InMemoryPreferencesDataStore())
-        store.updateEqualizer(enabled = true, preset = EqualizerPreset.ROCK)
-        val backend = FakeAudioEffectBackend(events)
+        assertFalse(cfg.isEffectivelyBypassed())
+        assertEquals(listOf(450, 250, -100, 300, 450), cfg.eqBandLevelsMb)
+        assertEquals(700, cfg.bassBoostStrength)
+        assertEquals(600, cfg.loudnessTargetGainMb)
+        assertEquals(600, state.loudnessTargetGainMb)
+        assertEquals(600, cfg.virtualizerStrength)
+        assertTrue(cfg.headroomLinearGain < 1.0f)
+        assertEquals(state.headroomGain, cfg.headroomLinearGain, 0.0001f)
 
-        val controller = AudioEffectController(
-            settingsDataStore = store,
-            logger = null,
-            scope = backgroundScope,
-            backendFactory = { backend },
-            rampStepDelayMs = 0L,
-            duckSettleBeforeMs = 0L,
-            duckSettleAfterMs = 0L,
-        )
-        controller.setVolumeDuckCallback { factor -> events.add("duck:$factor") }
-        runCurrent()
-
-        controller.attachToAudioSession(43)
-        runCurrent()
-        assertTrue(backend.eqActive)
-        assertEquals(listOf(450, 250, -100, 300, 450), backend.eqBands)
-        events.clear()
-
-        controller.setEqualizerEnabled(false)
-        assertFalse(controller.state.value.equalizerEnabled)
-        runCurrent()
-
-        assertFalse(backend.eqActive)
-        assertEquals(1, backend.releaseEqCount)
-        assertTrue(backend.eqBands.all { it == 0 })
-        assertEquals(AudioEffectController.RAMP_STEPS * 5, events.count { it.startsWith("eqBand:") })
-
-        val silenceIdx = events.indexOf("duck:0.0")
-        val releaseIdx = events.indexOf("eqRelease")
-        assertTrue("Expected duck:0.0 before eqRelease: $events", silenceIdx in 0 until releaseIdx)
-        assertEquals("duck:1.0", events.last())
-        // UI configured levels remain preserved for next enable
-        assertEquals(listOf(450, 250, -100, 300, 450), controller.state.value.bands.map { it.levelMb })
-    }
-
-    @Test
-    fun resetEqualizerToFlatSafelyDucksAndReleasesHardware() = runTest {
-        val events = mutableListOf<String>()
-        val store = SettingsDataStore(InMemoryPreferencesDataStore())
-        store.updateEqualizer(enabled = true, preset = EqualizerPreset.HIP_HOP)
-        val backend = FakeAudioEffectBackend(events)
-
-        val controller = AudioEffectController(
-            settingsDataStore = store,
-            logger = null,
-            scope = backgroundScope,
-            backendFactory = { backend },
-            rampStepDelayMs = 0L,
-            duckSettleBeforeMs = 0L,
-            duckSettleAfterMs = 0L,
-        )
-        controller.setVolumeDuckCallback { factor -> events.add("duck:$factor") }
-        runCurrent()
-
-        controller.attachToAudioSession(44)
-        runCurrent()
-        assertTrue(backend.eqActive)
-        events.clear()
-
+        // Resetting EQ to Flat keeps other active effects intact
         controller.resetEqualizer()
         runCurrent()
-
         assertEquals(EqualizerPreset.FLAT, controller.state.value.preset)
-        assertFalse(backend.eqActive)
-        assertEquals(1, backend.releaseEqCount)
-        val silenceIdx = events.indexOf("duck:0.0")
-        val releaseIdx = events.indexOf("eqRelease")
-        assertTrue("Expected duck:0.0 before eqRelease: $events", silenceIdx in 0 until releaseIdx)
-        assertEquals("duck:1.0", events.last())
+        assertEquals(listOf(0, 0, 0, 0, 0), controller.dspAudioProcessor.currentConfig().eqBandLevelsMb)
+        assertTrue(controller.dspAudioProcessor.currentConfig().loudnessEnabled)
     }
 
     @Test
-    fun bassBoostLoudnessAndVirtualizerAreIndependentlyLazyAndDetachAtZeroOrOff() = runTest {
-        val events = mutableListOf<String>()
+    fun autoHeadroomToggleSyncsImmediatelyToDspAndPersistsToDataStore() = runTest {
         val store = SettingsDataStore(InMemoryPreferencesDataStore())
-        val backend = FakeAudioEffectBackend(events)
-
-        val controller = AudioEffectController(
-            settingsDataStore = store,
-            logger = null,
-            scope = backgroundScope,
-            backendFactory = { backend },
-            rampStepDelayMs = 0L,
-            duckSettleBeforeMs = 0L,
-            duckSettleAfterMs = 0L,
-        )
-        controller.setVolumeDuckCallback { factor -> events.add("duck:$factor") }
+        val controller = AudioEffectController(settingsDataStore = store, logger = null, scope = backgroundScope)
         runCurrent()
 
-        controller.attachToAudioSession(45)
-        runCurrent()
-
-        // Enabling BassBoost at strength 0 does not acquire hardware
-        controller.setBassBoostEnabled(true)
-        runCurrent()
-        assertEquals(0, backend.acquireBassCount)
-
-        // Setting non-zero strength acquires ONLY BassBoost
-        controller.setBassBoostStrength(600)
-        runCurrent()
-        assertEquals(1, backend.acquireBassCount)
-        assertEquals(0, backend.acquireEqCount)
-        assertEquals(0, backend.acquireLoudCount)
-        assertEquals(0, backend.acquireVirtCount)
-        assertTrue(backend.bassActive)
-        assertEquals(600, backend.bassStrength)
-
-        // Dropping strength back to 0 detaches BassBoost
-        controller.setBassBoostStrength(0)
-        runCurrent()
-        assertFalse(backend.bassActive)
-        assertEquals(1, backend.releaseBassCount)
-
-        // Loudness independently attaches & detaches on disable
-        controller.setLoudnessTargetGain(400)
+        controller.setLoudnessTargetGain(600)
         controller.setLoudnessEnhancerEnabled(true)
         runCurrent()
-        assertEquals(1, backend.acquireLoudCount)
-        assertTrue(backend.loudnessActive)
-        assertEquals(400, backend.loudnessGain)
+        assertTrue(controller.dspAudioProcessor.currentConfig().autoHeadroomEnabled)
+        assertTrue(controller.dspAudioProcessor.currentConfig().headroomLinearGain < 1.0f)
 
-        controller.setLoudnessEnhancerEnabled(false)
+        controller.setAutoHeadroomEnabled(false)
         runCurrent()
-        assertFalse(backend.loudnessActive)
-        assertEquals(1, backend.releaseLoudCount)
-
-        // Virtualizer independently attaches & detaches on disable
-        controller.setVirtualizerStrength(700)
-        controller.setVirtualizerEnabled(true)
-        runCurrent()
-        assertEquals(1, backend.acquireVirtCount)
-        assertTrue(backend.virtualizerActive)
-        assertEquals(700, backend.virtualizerStrength)
-
-        controller.setVirtualizerEnabled(false)
-        runCurrent()
-        assertFalse(backend.virtualizerActive)
-        assertEquals(1, backend.releaseVirtCount)
+        assertFalse(controller.state.value.autoHeadroomEnabled)
+        assertFalse(controller.dspAudioProcessor.currentConfig().autoHeadroomEnabled)
+        assertEquals(1.0f, controller.dspAudioProcessor.currentConfig().headroomLinearGain, 0.0001f)
+        assertFalse(store.getSettings().autoHeadroomEnabled)
     }
 
     @Test
-    fun failedHardwareAcquireMarksUnsupportedAndRevertsToggleSafely() = runTest {
+    fun rapidToggleSpamAlwaysConvergesToLatestDspConfig() = runTest {
         val store = SettingsDataStore(InMemoryPreferencesDataStore())
-        val backend = FakeAudioEffectBackend(mutableListOf(), virtualizerAcquireSucceeds = false)
-
-        val controller = AudioEffectController(
-            settingsDataStore = store,
-            logger = null,
-            scope = backgroundScope,
-            backendFactory = { backend },
-            rampStepDelayMs = 0L,
-            duckSettleBeforeMs = 0L,
-            duckSettleAfterMs = 0L,
-        )
+        val controller = AudioEffectController(settingsDataStore = store, logger = null, scope = backgroundScope)
         runCurrent()
 
-        controller.attachToAudioSession(46)
-        controller.setVirtualizerStrength(500)
-        controller.setVirtualizerEnabled(true)
+        controller.setLoudnessTargetGain(550)
+        controller.setBassBoostStrength(800)
+        controller.setEqualizerPreset(EqualizerPreset.BASS_BOOST)
+
+        repeat(25) {
+            controller.setLoudnessEnhancerEnabled(true)
+            controller.setBassBoostEnabled(true)
+            controller.setEqualizerEnabled(true)
+            controller.setLoudnessEnhancerEnabled(false)
+            controller.setBassBoostEnabled(false)
+            controller.setEqualizerEnabled(false)
+        }
         runCurrent()
 
-        assertFalse(controller.state.value.virtualizerSupported)
-        assertFalse(controller.state.value.virtualizerEnabled)
-        assertFalse(backend.virtualizerActive)
+        val offCfg = controller.dspAudioProcessor.currentConfig()
+        assertTrue(offCfg.isEffectivelyBypassed())
+        assertEquals(1.0f, offCfg.headroomLinearGain, 0.0001f)
+
+        repeat(10) {
+            controller.setLoudnessEnhancerEnabled(false)
+            controller.setLoudnessEnhancerEnabled(true)
+        }
+        runCurrent()
+
+        val onCfg = controller.dspAudioProcessor.currentConfig()
+        assertTrue(onCfg.loudnessEnabled)
+        assertEquals(550, onCfg.loudnessTargetGainMb)
+        assertTrue(onCfg.headroomLinearGain < 1.0f)
     }
 
     @Test
-    fun rapidTogglesAndReleaseAlwaysRestoreVolumeAndReleaseAll() = runTest {
-        val duckValues = mutableListOf<Float>()
+    fun playbackVolumeMixerNeverOverwritesCrossfadeOrSleepMultipliers() {
+        val mixer = PlaybackVolumeMixer(initialBaseVolume = 0.8f)
+        assertEquals(0.8f, mixer.effectiveVolume(), 0.0001f)
+
+        mixer.setCrossfadeMultiplier(0.5f)
+        assertEquals(0.4f, mixer.effectiveVolume(), 0.0001f)
+
+        mixer.setSleepFadeMultiplier(0.5f)
+        assertEquals(0.2f, mixer.effectiveVolume(), 0.0001f)
+
+        mixer.setCrossfadeMultiplier(1.0f)
+        assertEquals(0.4f, mixer.effectiveVolume(), 0.0001f)
+        assertEquals(0.5f, mixer.currentSleepFadeMultiplier(), 0.0001f)
+
+        mixer.setSleepFadeMultiplier(1.0f)
+        assertEquals(0.8f, mixer.effectiveVolume(), 0.0001f)
+        assertEquals(1.0f, mixer.currentCrossfadeMultiplier(), 0.0001f)
+    }
+
+    @Test
+    fun deferredPersistenceUpdatesDspImmediatelyWithoutDataStoreWriteUntilCommit() = runTest {
         val store = SettingsDataStore(InMemoryPreferencesDataStore())
-        store.updateEqualizer(enabled = true, preset = EqualizerPreset.BASS_BOOST)
-        val backend = FakeAudioEffectBackend(mutableListOf())
-
-        val controller = AudioEffectController(
-            settingsDataStore = store,
-            logger = null,
-            scope = backgroundScope,
-            backendFactory = { backend },
-            rampStepDelayMs = 0L,
-            duckSettleBeforeMs = 0L,
-            duckSettleAfterMs = 0L,
-        )
-        controller.setVolumeDuckCallback { duckValues.add(it) }
+        val controller = AudioEffectController(settingsDataStore = store, logger = null, scope = backgroundScope)
         runCurrent()
 
-        controller.attachToAudioSession(47)
-        runCurrent()
-        controller.setEqualizerEnabled(false)
-        controller.setEqualizerEnabled(true)
-        controller.setEqualizerEnabled(false)
-        controller.release()
+        controller.setBandLevel(0, 600, persist = false)
+        controller.setBassBoostStrength(500, persist = false)
+        controller.setLoudnessTargetGain(400, persist = false)
+        controller.setVirtualizerStrength(300, persist = false)
         runCurrent()
 
-        assertFalse(backend.eqActive)
-        assertEquals(backend.acquireEqCount, backend.releaseEqCount)
-        assertEquals(1.0f, duckValues.last(), 0.001f)
+        // Memory DSP reflects immediately
+        val cfg = controller.dspAudioProcessor.currentConfig()
+        assertEquals(600, cfg.eqBandLevelsMb[0])
+        assertEquals(500, cfg.bassBoostStrength)
+        assertEquals(400, cfg.loudnessTargetGainMb)
+        assertEquals(300, cfg.virtualizerStrength)
+
+        // DataStore untouched during drag ticks
+        val beforeCommit = store.getSettings()
+        assertEquals(0, beforeCommit.bassBoostStrength)
+        assertEquals(0, beforeCommit.loudnessTargetGainMb)
+        assertEquals(0, beforeCommit.virtualizerStrength)
+        assertEquals(EqualizerPreset.FLAT, beforeCommit.equalizerPreset)
+
+        // Single commit persists all four parameters together
+        controller.persistCurrentEffects()
+        runCurrent()
+
+        val afterCommit = store.getSettings()
+        assertEquals(EqualizerPreset.CUSTOM, afterCommit.equalizerPreset)
+        assertEquals(600, afterCommit.equalizerBandLevelsMb[0])
+        assertEquals(500, afterCommit.bassBoostStrength)
+        assertEquals(400, afterCommit.loudnessTargetGainMb)
+        assertEquals(300, afterCommit.virtualizerStrength)
     }
 }

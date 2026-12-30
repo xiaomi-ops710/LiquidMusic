@@ -3,8 +3,14 @@
 
 # NewPipeExtractor / Mozilla Rhino JS engine (GPL-3.0 / MPL-2.0)
 -keep class org.mozilla.javascript.** { *; }
+
+# Glasmio native optics JNI readback (libliquiddroid_optics.so)
+-keep class io.github.neoruaa.glasmio.glass.render.LiquidDroidNativeReadback { *; }
 -keep class org.mozilla.classfile.ClassFileWriter
 -dontwarn org.mozilla.javascript.tools.**
+-dontwarn java.beans.**
+-dontwarn javax.script.**
+-dontwarn jdk.dynalink.**
 -dontwarn org.jsoup.**
 -dontwarn org.schabi.newpipe.extractor.**
 

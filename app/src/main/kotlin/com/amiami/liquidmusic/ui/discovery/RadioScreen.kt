@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,8 +64,8 @@ fun RadioScreen(
     modifier: Modifier = Modifier,
     loadingStationTerm: String? = null,
 ) {
-    val stationTileRows = DiscoveryCatalog.radioLogoTiles.chunked(3)
-    val genreRows = DiscoveryCatalog.genres.chunked(2)
+    val stationTileRows = remember { DiscoveryCatalog.radioLogoTiles.chunked(3) }
+    val genreRows = remember { DiscoveryCatalog.genres.chunked(2) }
 
     LazyColumn(
         state = listState,
@@ -76,12 +77,16 @@ fun RadioScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxSize(),
     ) {
-        item(key = "radio_title") {
+        item(key = "radio_title", contentType = "title") {
             DiscoveryLargeTitle(title = "ラジオ", collapseProgress = collapseProgress)
         }
 
         // 3x2 Apple Music-style square station tiles
-        itemsIndexed(stationTileRows, key = { idx, _ -> "radio_logo_row_$idx" }) { _, rowTiles ->
+        itemsIndexed(
+            stationTileRows,
+            key = { idx, _ -> "radio_logo_row_$idx" },
+            contentType = { _, _ -> "logo_row" },
+        ) { _, rowTiles ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -99,18 +104,22 @@ fun RadioScreen(
             }
         }
 
-        item(key = "radio_on_air_header") {
+        item(key = "radio_on_air_header", contentType = "header") {
             DiscoverySectionHeader(title = "ライブ配信のラジオを聴こう")
         }
 
         // Edge-to-edge split on-air cards matching Apple Music screenshot
-        item(key = "radio_on_air_row") {
+        item(key = "radio_on_air_row", contentType = "on_air_row") {
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(DiscoveryCatalog.radioOnAirShows, key = { it.id }) { show ->
+                items(
+                    DiscoveryCatalog.radioOnAirShows,
+                    key = { it.id },
+                    contentType = { "on_air_card" },
+                ) { show ->
                     RadioOnAirCard(
                         show = show,
                         isLoading = show.queryTerm == loadingStationTerm,
@@ -120,11 +129,15 @@ fun RadioScreen(
             }
         }
 
-        item(key = "radio_genres_header") {
+        item(key = "radio_genres_header", contentType = "header") {
             DiscoverySectionHeader(title = "ジャンル別ステーション")
         }
 
-        itemsIndexed(genreRows, key = { idx, _ -> "radio_genre_row_$idx" }) { _, pair ->
+        itemsIndexed(
+            genreRows,
+            key = { idx, _ -> "radio_genre_row_$idx" },
+            contentType = { _, _ -> "genre_row" },
+        ) { _, pair ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -132,12 +145,15 @@ fun RadioScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 pair.forEach { genre ->
+                    val genreBrush = remember(genre.query) {
+                        Brush.linearGradient(genre.cardGradient(hueOffset = 220f))
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(86.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Brush.linearGradient(genre.cardGradient(hueOffset = 220f)))
+                            .background(genreBrush)
                             .clickable(role = Role.Button) {
                                 onPlayStation(genre.query, "${genre.name} ステーション")
                             }
@@ -255,6 +271,7 @@ private fun RadioOnAirCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val stageBrush = remember(show.id) { Brush.linearGradient(show.stageTopColors) }
     Box(
         modifier = modifier
             .width(274.dp)
@@ -267,7 +284,7 @@ private fun RadioOnAirCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(176.dp)
-                .background(Brush.linearGradient(show.stageTopColors))
+                .background(stageBrush)
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
@@ -463,20 +480,21 @@ private fun FivePointStar(
     color: Color,
     size: Dp,
 ) {
+    val starPath = remember { Path() }
     Canvas(modifier = Modifier.size(size)) {
         val cx = this.size.width / 2f
         val cy = this.size.height / 2f
         val outerR = this.size.minDimension / 2f
         val innerR = outerR * 0.42f
-        val path = Path()
+        starPath.reset()
         for (i in 0 until 10) {
             val r = if (i % 2 == 0) outerR else innerR
             val angle = -PI / 2.0 + i * PI / 5.0
             val x = cx + (r * cos(angle)).toFloat()
             val y = cy + (r * sin(angle)).toFloat()
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            if (i == 0) starPath.moveTo(x, y) else starPath.lineTo(x, y)
         }
-        path.close()
-        drawPath(path, color = color)
+        starPath.close()
+        drawPath(starPath, color = color)
     }
 }

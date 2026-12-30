@@ -41,6 +41,13 @@ class PlaybackService : MediaSessionService() {
                     container.offlineDownloadManager.resolveOfflineAudioFile("yt$videoId")
                 }
             },
+            isWifiOnlyStreamingEnabled = {
+                runCatching { runBlocking(Dispatchers.IO) { container.settingsDataStore.getSettings().wifiOnlyStreaming } }
+                    .getOrDefault(false)
+            },
+            isOnUnmeteredWifi = {
+                container.networkPolicyChecker.isOnUnmeteredWifi()
+            },
             logger = container.diagnosticsLogger,
         )
 

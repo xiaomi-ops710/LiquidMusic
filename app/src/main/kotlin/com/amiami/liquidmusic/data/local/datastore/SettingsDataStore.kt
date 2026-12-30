@@ -13,12 +13,19 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.amiami.liquidmusic.domain.model.AppSettings
 import com.amiami.liquidmusic.domain.model.AppearanceMode
+import com.amiami.liquidmusic.domain.model.ArtworkCornerStyle
+import com.amiami.liquidmusic.domain.model.ArtworkQuality
+import com.amiami.liquidmusic.domain.model.AudioQuality
 import com.amiami.liquidmusic.domain.model.EqualizerPreset
+import com.amiami.liquidmusic.domain.model.LyricsAlignment
+import com.amiami.liquidmusic.domain.model.LyricsTimingPolicy
 import com.amiami.liquidmusic.domain.model.NavigationMode
 import com.amiami.liquidmusic.domain.model.ResumeState
 import com.amiami.liquidmusic.domain.model.SearchSource
 import com.amiami.liquidmusic.domain.model.SleepTimerMode
 import com.amiami.liquidmusic.domain.model.SpatialReverbPreset
+import com.amiami.liquidmusic.domain.model.UpdateCheckFrequency
+import com.amiami.liquidmusic.domain.model.YouTubeClientPreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -78,9 +85,23 @@ class SettingsDataStore(
         }
     }
 
+    suspend fun updateProfileAvatarColorHex(hex: String) {
+        if (!AppSettings.HEX_COLOR_REGEX.matches(hex)) return
+        dataStore.edit { prefs ->
+            prefs[Keys.PROFILE_AVATAR_COLOR_HEX] = hex.lowercase()
+        }
+    }
+
     suspend fun updateNavigationMode(mode: NavigationMode) {
         dataStore.edit { prefs ->
             prefs[Keys.NAVIGATION_MODE] = mode.wireValue
+        }
+    }
+
+    suspend fun updateStartupTab(routeKey: String) {
+        val valid = routeKey.lowercase().takeIf { it in VALID_STARTUP_TABS } ?: "home"
+        dataStore.edit { prefs ->
+            prefs[Keys.STARTUP_TAB] = valid
         }
     }
 
@@ -95,6 +116,16 @@ class SettingsDataStore(
     suspend fun updateDefaultSearchSource(source: SearchSource) {
         dataStore.edit { prefs ->
             prefs[Keys.DEFAULT_SEARCH_SOURCE] = source.wireValue
+        }
+    }
+
+    suspend fun updateYouTubeExtraction(
+        preferredClient: YouTubeClientPreference? = null,
+        autoRotateClients: Boolean? = null,
+    ) {
+        dataStore.edit { prefs ->
+            preferredClient?.let { prefs[Keys.YT_PREFERRED_CLIENT] = it.wireValue }
+            autoRotateClients?.let { prefs[Keys.YT_AUTO_ROTATE_CLIENTS] = it }
         }
     }
 
@@ -120,6 +151,16 @@ class SettingsDataStore(
         if (!AppSettings.HEX_COLOR_REGEX.matches(hex)) return
         dataStore.edit { prefs ->
             prefs[Keys.ACCENT_HEX] = hex.lowercase()
+        }
+    }
+
+    suspend fun updateArtworkDisplay(
+        artworkQuality: ArtworkQuality? = null,
+        artworkCornerStyle: ArtworkCornerStyle? = null,
+    ) {
+        dataStore.edit { prefs ->
+            artworkQuality?.let { prefs[Keys.ARTWORK_QUALITY] = it.wireValue }
+            artworkCornerStyle?.let { prefs[Keys.ARTWORK_CORNER_STYLE] = it.wireValue }
         }
     }
 
@@ -168,6 +209,9 @@ class SettingsDataStore(
         crossfadeEnabled: Boolean? = null,
         crossfadeDurationSec: Float? = null,
         sleepTimerMode: SleepTimerMode? = null,
+        seekIncrementSec: Int? = null,
+        audioQuality: AudioQuality? = null,
+        pauseOnBluetoothDisconnect: Boolean? = null,
     ) {
         dataStore.edit { prefs ->
             autoplay?.let { prefs[Keys.AUTOPLAY] = it }
@@ -176,6 +220,15 @@ class SettingsDataStore(
             crossfadeEnabled?.let { prefs[Keys.CROSSFADE_ENABLED] = it }
             crossfadeDurationSec?.let { prefs[Keys.CROSSFADE_DURATION_SEC] = it.coerceIn(1f, 12f) }
             sleepTimerMode?.let { prefs[Keys.SLEEP_TIMER_MODE] = it.toWireValue() }
+            seekIncrementSec?.let { prefs[Keys.SEEK_INCREMENT_SEC] = it.coerceIn(5, 60) }
+            audioQuality?.let { prefs[Keys.AUDIO_QUALITY] = it.wireValue }
+            pauseOnBluetoothDisconnect?.let { prefs[Keys.PAUSE_ON_BT_DISCONNECT] = it }
+        }
+    }
+
+    suspend fun updateAutoHeadroomEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.AUTO_HEADROOM_ENABLED] = enabled
         }
     }
 
@@ -211,7 +264,7 @@ class SettingsDataStore(
     ) {
         dataStore.edit { prefs ->
             enabled?.let { prefs[Keys.LOUDNESS_ENABLED] = it }
-            targetGainMb?.let { prefs[Keys.LOUDNESS_TARGET_GAIN_MB] = it.coerceIn(0, 1000) }
+            targetGainMb?.let { prefs[Keys.LOUDNESS_TARGET_GAIN_MB] = it.coerceIn(0, MAX_SAFE_LOUDNESS_GAIN_MB) }
         }
     }
 
@@ -231,17 +284,73 @@ class SettingsDataStore(
         }
     }
 
+    suspend fun updateLyrics(
+        autoFetchLyrics: Boolean? = null,
+        lyricsFontSizeSp: Int? = null,
+        lyricsAlignment: LyricsAlignment? = null,
+        keepScreenOnLyrics: Boolean? = null,
+        lyricsAutoResumeSec: Float? = null,
+        lyricsTimingPolicy: LyricsTimingPolicy? = null,
+    ) {
+        dataStore.edit { prefs ->
+            autoFetchLyrics?.let { prefs[Keys.AUTO_FETCH_LYRICS] = it }
+            lyricsFontSizeSp?.let { prefs[Keys.LYRICS_FONT_SIZE_SP] = it.coerceIn(16, 36) }
+            lyricsAlignment?.let { prefs[Keys.LYRICS_ALIGNMENT] = it.wireValue }
+            keepScreenOnLyrics?.let { prefs[Keys.KEEP_SCREEN_ON_LYRICS] = it }
+            lyricsAutoResumeSec?.let { prefs[Keys.LYRICS_AUTO_RESUME_SEC] = it.coerceIn(1.5f, 10f) }
+            lyricsTimingPolicy?.let { prefs[Keys.LYRICS_TIMING_POLICY] = it.wireValue }
+        }
+    }
+
+    suspend fun updateLibraryAndNetwork(
+        wifiOnlyStreaming: Boolean? = null,
+        wifiOnlyDownload: Boolean? = null,
+        cacheArtworkOffline: Boolean? = null,
+        maxPlayHistoryCount: Int? = null,
+        maxSearchHistoryCount: Int? = null,
+    ) {
+        dataStore.edit { prefs ->
+            wifiOnlyStreaming?.let { prefs[Keys.WIFI_ONLY_STREAMING] = it }
+            wifiOnlyDownload?.let { prefs[Keys.WIFI_ONLY_DOWNLOAD] = it }
+            cacheArtworkOffline?.let { prefs[Keys.CACHE_ARTWORK_OFFLINE] = it }
+            maxPlayHistoryCount?.let { prefs[Keys.MAX_PLAY_HISTORY_COUNT] = it.coerceIn(10, 500) }
+            maxSearchHistoryCount?.let { prefs[Keys.MAX_SEARCH_HISTORY_COUNT] = it.coerceIn(4, 50) }
+        }
+    }
+
+    suspend fun updateDynamicShortcutsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.DYNAMIC_SHORTCUTS_ENABLED] = enabled
+        }
+    }
+
     suspend fun updateCacheAndUpdates(
         audioCacheMaxMb: Int? = null,
         autoUpdateCheckEnabled: Boolean? = null,
+        updateCheckFrequency: UpdateCheckFrequency? = null,
         skippedUpdateVersion: String? = null,
         lastUpdateCheckEpochMs: Long? = null,
     ) {
         dataStore.edit { prefs ->
             audioCacheMaxMb?.let { prefs[Keys.AUDIO_CACHE_MAX_MB] = it.coerceIn(64, 4096) }
             autoUpdateCheckEnabled?.let { prefs[Keys.AUTO_UPDATE_CHECK] = it }
+            updateCheckFrequency?.let { prefs[Keys.UPDATE_CHECK_FREQUENCY] = it.wireValue }
             skippedUpdateVersion?.let { prefs[Keys.SKIPPED_UPDATE_VERSION] = it }
             lastUpdateCheckEpochMs?.let { prefs[Keys.LAST_UPDATE_CHECK_MS] = it }
+        }
+    }
+
+    suspend fun resetAllSettings(preserveApiKeys: Boolean = true) {
+        dataStore.edit { prefs ->
+            val savedYtKey = if (preserveApiKeys) prefs[Keys.YOUTUBE_API_KEY] else null
+            val savedJamendoKey = if (preserveApiKeys) prefs[Keys.JAMENDO_CLIENT_ID] else null
+            val savedResume = prefs[Keys.RESUME_STATE_JSON]
+            val savedInstances = prefs[Keys.YT_INSTANCES_JSON]
+            prefs.clear()
+            if (!savedYtKey.isNullOrBlank()) prefs[Keys.YOUTUBE_API_KEY] = savedYtKey
+            if (!savedJamendoKey.isNullOrBlank()) prefs[Keys.JAMENDO_CLIENT_ID] = savedJamendoKey
+            if (!savedResume.isNullOrBlank()) prefs[Keys.RESUME_STATE_JSON] = savedResume
+            if (!savedInstances.isNullOrBlank()) prefs[Keys.YT_INSTANCES_JSON] = savedInstances
         }
     }
 
@@ -295,13 +404,52 @@ class SettingsDataStore(
         bassBoostStrength: Int? = null,
         loudnessEnhancerEnabled: Boolean? = null,
         loudnessTargetGainMb: Int? = null,
+        virtualizerEnabled: Boolean? = null,
+        virtualizerStrength: Int? = null,
+        autoHeadroomEnabled: Boolean? = null,
+        profileAvatarColorHex: String? = null,
+        navigationMode: NavigationMode? = null,
+        startupTab: String? = null,
+        artworkQuality: ArtworkQuality? = null,
+        artworkCornerStyle: ArtworkCornerStyle? = null,
+        crossfadeDurationSec: Float? = null,
+        seekIncrementSec: Int? = null,
+        audioQuality: AudioQuality? = null,
+        pauseOnBluetoothDisconnect: Boolean? = null,
+        autoFetchLyrics: Boolean? = null,
+        lyricsFontSizeSp: Int? = null,
+        lyricsAlignment: LyricsAlignment? = null,
+        keepScreenOnLyrics: Boolean? = null,
+        lyricsAutoResumeSec: Float? = null,
+        lyricsTimingPolicy: LyricsTimingPolicy? = null,
+        audioCacheMaxMb: Int? = null,
+        wifiOnlyStreaming: Boolean? = null,
+        wifiOnlyDownload: Boolean? = null,
+        cacheArtworkOffline: Boolean? = null,
+        maxPlayHistoryCount: Int? = null,
+        maxSearchHistoryCount: Int? = null,
+        defaultSearchSource: SearchSource? = null,
+        youtubePreferredClient: YouTubeClientPreference? = null,
+        youtubeAutoRotateClients: Boolean? = null,
+        dynamicShortcutsEnabled: Boolean? = null,
+        autoUpdateCheckEnabled: Boolean? = null,
+        updateCheckFrequency: UpdateCheckFrequency? = null,
     ) {
         dataStore.edit { prefs ->
             userName?.let { prefs[Keys.USER_NAME] = it.take(30) }
+            profileAvatarColorHex?.takeIf { AppSettings.HEX_COLOR_REGEX.matches(it) }?.let {
+                prefs[Keys.PROFILE_AVATAR_COLOR_HEX] = it.lowercase()
+            }
+            navigationMode?.let { prefs[Keys.NAVIGATION_MODE] = it.wireValue }
+            startupTab?.lowercase()?.takeIf { it in VALID_STARTUP_TABS }?.let {
+                prefs[Keys.STARTUP_TAB] = it
+            }
             appearance?.let { prefs[Keys.APPEARANCE] = it.wireValue }
             accentHex?.takeIf { AppSettings.HEX_COLOR_REGEX.matches(it) }?.let {
                 prefs[Keys.ACCENT_HEX] = it.lowercase()
             }
+            artworkQuality?.let { prefs[Keys.ARTWORK_QUALITY] = it.wireValue }
+            artworkCornerStyle?.let { prefs[Keys.ARTWORK_CORNER_STYLE] = it.wireValue }
             refractionStrength?.let { prefs[Keys.REFRACTION_STRENGTH] = it.coerceIn(0f, 2f) }
             glassBlur?.let { prefs[Keys.GLASS_BLUR] = it.coerceIn(0f, 8f) }
             glassTint?.let { prefs[Keys.GLASS_TINT] = it.coerceIn(0f, 1f) }
@@ -319,25 +467,56 @@ class SettingsDataStore(
             strongHaptics?.let { prefs[Keys.STRONG_HAPTICS] = it }
             playbackSpeed?.let { prefs[Keys.PLAYBACK_SPEED] = it.coerceIn(0.5f, 2.5f) }
             crossfadeEnabled?.let { prefs[Keys.CROSSFADE_ENABLED] = it }
+            crossfadeDurationSec?.let { prefs[Keys.CROSSFADE_DURATION_SEC] = it.coerceIn(1f, 12f) }
+            seekIncrementSec?.let { prefs[Keys.SEEK_INCREMENT_SEC] = it.coerceIn(5, 60) }
+            audioQuality?.let { prefs[Keys.AUDIO_QUALITY] = it.wireValue }
+            pauseOnBluetoothDisconnect?.let { prefs[Keys.PAUSE_ON_BT_DISCONNECT] = it }
+            autoHeadroomEnabled?.let { prefs[Keys.AUTO_HEADROOM_ENABLED] = it }
             equalizerEnabled?.let { prefs[Keys.EQ_ENABLED] = it }
             equalizerPreset?.let { prefs[Keys.EQ_PRESET] = it.wireValue }
             equalizerBandLevelsMb?.let { prefs[Keys.EQ_BAND_LEVELS] = it.joinToString(",") }
             bassBoostEnabled?.let { prefs[Keys.BASS_BOOST_ENABLED] = it }
             bassBoostStrength?.let { prefs[Keys.BASS_BOOST_STRENGTH] = it.coerceIn(0, 1000) }
             loudnessEnhancerEnabled?.let { prefs[Keys.LOUDNESS_ENABLED] = it }
-            loudnessTargetGainMb?.let { prefs[Keys.LOUDNESS_TARGET_GAIN_MB] = it.coerceIn(0, 1000) }
+            loudnessTargetGainMb?.let { prefs[Keys.LOUDNESS_TARGET_GAIN_MB] = it.coerceIn(0, MAX_SAFE_LOUDNESS_GAIN_MB) }
+            virtualizerEnabled?.let { prefs[Keys.VIRTUALIZER_ENABLED] = it }
+            virtualizerStrength?.let { prefs[Keys.VIRTUALIZER_STRENGTH] = it.coerceIn(0, 1000) }
+            autoFetchLyrics?.let { prefs[Keys.AUTO_FETCH_LYRICS] = it }
+            lyricsFontSizeSp?.let { prefs[Keys.LYRICS_FONT_SIZE_SP] = it.coerceIn(16, 36) }
+            lyricsAlignment?.let { prefs[Keys.LYRICS_ALIGNMENT] = it.wireValue }
+            keepScreenOnLyrics?.let { prefs[Keys.KEEP_SCREEN_ON_LYRICS] = it }
+            lyricsAutoResumeSec?.let { prefs[Keys.LYRICS_AUTO_RESUME_SEC] = it.coerceIn(1.5f, 10f) }
+            lyricsTimingPolicy?.let { prefs[Keys.LYRICS_TIMING_POLICY] = it.wireValue }
+            audioCacheMaxMb?.let { prefs[Keys.AUDIO_CACHE_MAX_MB] = it.coerceIn(64, 4096) }
+            wifiOnlyStreaming?.let { prefs[Keys.WIFI_ONLY_STREAMING] = it }
+            wifiOnlyDownload?.let { prefs[Keys.WIFI_ONLY_DOWNLOAD] = it }
+            cacheArtworkOffline?.let { prefs[Keys.CACHE_ARTWORK_OFFLINE] = it }
+            maxPlayHistoryCount?.let { prefs[Keys.MAX_PLAY_HISTORY_COUNT] = it.coerceIn(10, 500) }
+            maxSearchHistoryCount?.let { prefs[Keys.MAX_SEARCH_HISTORY_COUNT] = it.coerceIn(4, 50) }
+            defaultSearchSource?.let { prefs[Keys.DEFAULT_SEARCH_SOURCE] = it.wireValue }
+            youtubePreferredClient?.let { prefs[Keys.YT_PREFERRED_CLIENT] = it.wireValue }
+            youtubeAutoRotateClients?.let { prefs[Keys.YT_AUTO_ROTATE_CLIENTS] = it }
+            dynamicShortcutsEnabled?.let { prefs[Keys.DYNAMIC_SHORTCUTS_ENABLED] = it }
+            autoUpdateCheckEnabled?.let { prefs[Keys.AUTO_UPDATE_CHECK] = it }
+            updateCheckFrequency?.let { prefs[Keys.UPDATE_CHECK_FREQUENCY] = it.wireValue }
         }
     }
 
     private fun Preferences.toAppSettings(): AppSettings = AppSettings(
         userName = this[Keys.USER_NAME].orEmpty(),
+        profileAvatarColorHex = this[Keys.PROFILE_AVATAR_COLOR_HEX] ?: AppSettings.DEFAULT_ACCENT_HEX,
         navigationMode = NavigationMode.fromWireValue(this[Keys.NAVIGATION_MODE]),
+        startupTab = this[Keys.STARTUP_TAB]?.takeIf { it in VALID_STARTUP_TABS } ?: "home",
         collapsedSections = decodeCollapsedMap(this[Keys.COLLAPSED_SECTIONS_JSON]),
         defaultSearchSource = SearchSource.fromWireValue(this[Keys.DEFAULT_SEARCH_SOURCE]),
+        youtubePreferredClient = YouTubeClientPreference.fromWireValue(this[Keys.YT_PREFERRED_CLIENT]),
+        youtubeAutoRotateClients = this[Keys.YT_AUTO_ROTATE_CLIENTS] ?: true,
         youtubeApiKey = this[Keys.YOUTUBE_API_KEY].orEmpty(),
         jamendoClientId = this[Keys.JAMENDO_CLIENT_ID].orEmpty(),
         appearance = AppearanceMode.fromWireValue(this[Keys.APPEARANCE]),
         accentHex = this[Keys.ACCENT_HEX] ?: AppSettings.DEFAULT_ACCENT_HEX,
+        artworkQuality = ArtworkQuality.fromWireValue(this[Keys.ARTWORK_QUALITY]),
+        artworkCornerStyle = ArtworkCornerStyle.fromWireValue(this[Keys.ARTWORK_CORNER_STYLE]),
         glassRefractionEnabled = this[Keys.GLASS_REFRACTION_ENABLED] ?: true,
         refractionStrength = this[Keys.REFRACTION_STRENGTH] ?: 1.0f,
         glassBlur = this[Keys.GLASS_BLUR] ?: 1.2f,
@@ -357,6 +536,10 @@ class SettingsDataStore(
         crossfadeEnabled = this[Keys.CROSSFADE_ENABLED] ?: false,
         crossfadeDurationSec = this[Keys.CROSSFADE_DURATION_SEC] ?: 3.5f,
         sleepTimerMode = SleepTimerMode.fromWireValue(this[Keys.SLEEP_TIMER_MODE]),
+        seekIncrementSec = (this[Keys.SEEK_INCREMENT_SEC] ?: 10).coerceIn(5, 60),
+        audioQuality = AudioQuality.fromWireValue(this[Keys.AUDIO_QUALITY]),
+        pauseOnBluetoothDisconnect = this[Keys.PAUSE_ON_BT_DISCONNECT] ?: true,
+        autoHeadroomEnabled = this[Keys.AUTO_HEADROOM_ENABLED] ?: true,
         equalizerEnabled = this[Keys.EQ_ENABLED] ?: false,
         equalizerPreset = EqualizerPreset.fromWireValue(this[Keys.EQ_PRESET]),
         equalizerBandLevelsMb = this[Keys.EQ_BAND_LEVELS]
@@ -365,14 +548,27 @@ class SettingsDataStore(
             ?: emptyList(),
         equalizerPreampMb = (this[Keys.EQ_PREAMP_MB] ?: 0).coerceIn(-1200, 1200),
         bassBoostEnabled = this[Keys.BASS_BOOST_ENABLED] ?: false,
-        bassBoostStrength = this[Keys.BASS_BOOST_STRENGTH] ?: 0,
+        bassBoostStrength = (this[Keys.BASS_BOOST_STRENGTH] ?: 0).coerceIn(0, 1000),
         loudnessEnhancerEnabled = this[Keys.LOUDNESS_ENABLED] ?: false,
-        loudnessTargetGainMb = this[Keys.LOUDNESS_TARGET_GAIN_MB] ?: 0,
+        loudnessTargetGainMb = (this[Keys.LOUDNESS_TARGET_GAIN_MB] ?: 0).coerceIn(0, MAX_SAFE_LOUDNESS_GAIN_MB),
         virtualizerEnabled = this[Keys.VIRTUALIZER_ENABLED] ?: false,
         virtualizerStrength = (this[Keys.VIRTUALIZER_STRENGTH] ?: 0).coerceIn(0, 1000),
         spatialReverbPreset = SpatialReverbPreset.fromWireValue(this[Keys.SPATIAL_REVERB_PRESET]),
-        audioCacheMaxMb = this[Keys.AUDIO_CACHE_MAX_MB] ?: 512,
+        autoFetchLyrics = this[Keys.AUTO_FETCH_LYRICS] ?: true,
+        lyricsFontSizeSp = (this[Keys.LYRICS_FONT_SIZE_SP] ?: 23).coerceIn(16, 36),
+        lyricsAlignment = LyricsAlignment.fromWireValue(this[Keys.LYRICS_ALIGNMENT]),
+        keepScreenOnLyrics = this[Keys.KEEP_SCREEN_ON_LYRICS] ?: true,
+        lyricsAutoResumeSec = (this[Keys.LYRICS_AUTO_RESUME_SEC] ?: 3.5f).coerceIn(1.5f, 10f),
+        lyricsTimingPolicy = LyricsTimingPolicy.fromWireValue(this[Keys.LYRICS_TIMING_POLICY]),
+        audioCacheMaxMb = (this[Keys.AUDIO_CACHE_MAX_MB] ?: 512).coerceIn(64, 4096),
+        wifiOnlyStreaming = this[Keys.WIFI_ONLY_STREAMING] ?: false,
+        wifiOnlyDownload = this[Keys.WIFI_ONLY_DOWNLOAD] ?: false,
+        cacheArtworkOffline = this[Keys.CACHE_ARTWORK_OFFLINE] ?: true,
+        maxPlayHistoryCount = (this[Keys.MAX_PLAY_HISTORY_COUNT] ?: 60).coerceIn(10, 500),
+        maxSearchHistoryCount = (this[Keys.MAX_SEARCH_HISTORY_COUNT] ?: 8).coerceIn(4, 50),
+        dynamicShortcutsEnabled = this[Keys.DYNAMIC_SHORTCUTS_ENABLED] ?: true,
         autoUpdateCheckEnabled = this[Keys.AUTO_UPDATE_CHECK] ?: true,
+        updateCheckFrequency = UpdateCheckFrequency.fromWireValue(this[Keys.UPDATE_CHECK_FREQUENCY]),
         skippedUpdateVersion = this[Keys.SKIPPED_UPDATE_VERSION].orEmpty(),
         lastUpdateCheckEpochMs = this[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
     )
@@ -384,15 +580,21 @@ class SettingsDataStore(
 
     private object Keys {
         val USER_NAME = stringPreferencesKey("user_name")
+        val PROFILE_AVATAR_COLOR_HEX = stringPreferencesKey("profile_avatar_color_hex")
         val NAVIGATION_MODE = stringPreferencesKey("navigation_mode")
+        val STARTUP_TAB = stringPreferencesKey("startup_tab")
         val COLLAPSED_SECTIONS_JSON = stringPreferencesKey("collapsed_sections_json")
 
         val DEFAULT_SEARCH_SOURCE = stringPreferencesKey("default_search_source")
+        val YT_PREFERRED_CLIENT = stringPreferencesKey("yt_preferred_client")
+        val YT_AUTO_ROTATE_CLIENTS = booleanPreferencesKey("yt_auto_rotate_clients")
         val YOUTUBE_API_KEY = stringPreferencesKey("youtube_api_key")
         val JAMENDO_CLIENT_ID = stringPreferencesKey("jamendo_client_id")
 
         val APPEARANCE = stringPreferencesKey("appearance")
         val ACCENT_HEX = stringPreferencesKey("accent_hex")
+        val ARTWORK_QUALITY = stringPreferencesKey("artwork_quality")
+        val ARTWORK_CORNER_STYLE = stringPreferencesKey("artwork_corner_style")
 
         val GLASS_REFRACTION_ENABLED = booleanPreferencesKey("glass_refraction_enabled")
         val REFRACTION_STRENGTH = floatPreferencesKey("refraction_strength")
@@ -415,7 +617,11 @@ class SettingsDataStore(
         val CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
         val CROSSFADE_DURATION_SEC = floatPreferencesKey("crossfade_duration_sec")
         val SLEEP_TIMER_MODE = stringPreferencesKey("sleep_timer_mode")
+        val SEEK_INCREMENT_SEC = intPreferencesKey("seek_increment_sec")
+        val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
+        val PAUSE_ON_BT_DISCONNECT = booleanPreferencesKey("pause_on_bt_disconnect")
 
+        val AUTO_HEADROOM_ENABLED = booleanPreferencesKey("auto_headroom_enabled")
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_PRESET = stringPreferencesKey("eq_preset")
         val EQ_BAND_LEVELS = stringPreferencesKey("eq_band_levels")
@@ -428,8 +634,23 @@ class SettingsDataStore(
         val VIRTUALIZER_STRENGTH = intPreferencesKey("virtualizer_strength")
         val SPATIAL_REVERB_PRESET = stringPreferencesKey("spatial_reverb_preset")
 
+        val AUTO_FETCH_LYRICS = booleanPreferencesKey("auto_fetch_lyrics")
+        val LYRICS_FONT_SIZE_SP = intPreferencesKey("lyrics_font_size_sp")
+        val LYRICS_ALIGNMENT = stringPreferencesKey("lyrics_alignment")
+        val KEEP_SCREEN_ON_LYRICS = booleanPreferencesKey("keep_screen_on_lyrics")
+        val LYRICS_AUTO_RESUME_SEC = floatPreferencesKey("lyrics_auto_resume_sec")
+        val LYRICS_TIMING_POLICY = stringPreferencesKey("lyrics_timing_policy")
+
         val AUDIO_CACHE_MAX_MB = intPreferencesKey("audio_cache_max_mb")
+        val WIFI_ONLY_STREAMING = booleanPreferencesKey("wifi_only_streaming")
+        val WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("wifi_only_download")
+        val CACHE_ARTWORK_OFFLINE = booleanPreferencesKey("cache_artwork_offline")
+        val MAX_PLAY_HISTORY_COUNT = intPreferencesKey("max_play_history_count")
+        val MAX_SEARCH_HISTORY_COUNT = intPreferencesKey("max_search_history_count")
+
+        val DYNAMIC_SHORTCUTS_ENABLED = booleanPreferencesKey("dynamic_shortcuts_enabled")
         val AUTO_UPDATE_CHECK = booleanPreferencesKey("auto_update_check")
+        val UPDATE_CHECK_FREQUENCY = stringPreferencesKey("update_check_frequency")
         val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
 
@@ -438,6 +659,9 @@ class SettingsDataStore(
     }
 
     companion object {
+        const val MAX_SAFE_LOUDNESS_GAIN_MB = 600
+        private val VALID_STARTUP_TABS = setOf("home", "new", "radio", "library")
+
         private val DEFAULT_JSON = Json {
             ignoreUnknownKeys = true
             isLenient = true

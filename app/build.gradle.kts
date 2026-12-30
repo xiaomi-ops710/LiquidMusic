@@ -32,6 +32,12 @@ android {
                 "proguard-rules.pro",
             )
         }
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+        }
     }
 
     buildFeatures {
@@ -60,16 +66,24 @@ android {
         // Exclude Apple CoreGlyphs-derived static SFCompose symbol archives from glasmio-icons.
         // Runtime icon resolution is handled exclusively by LiquidMusicIconResolver.
         ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:*.sfc"
+        localeFilters += listOf("ja", "en")
     }
 
     packaging {
         jniLibs {
             useLegacyPackaging = false
+            // Exclude Rune native scene library (35.91 MB), only referenced by unused LiquidView.
+            // Compose optical glass keeps libglasmio_liquid_menu_sdf.so & libliquiddroid_optics.so.
+            excludes += setOf(
+                "**/libliquiddroid_glass.so",
+            )
         }
         resources {
             excludes += setOf(
                 "META-INF/INDEX.LIST",
                 "META-INF/io.netty.versions.properties",
+                "google/protobuf/descriptor.proto",
+                "DebugProbesKt.bin",
             )
         }
     }
@@ -93,7 +107,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.16.0")
 

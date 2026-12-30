@@ -2,9 +2,18 @@ package com.amiami.liquidmusic.data.backup
 
 import com.amiami.liquidmusic.domain.model.AppSettings
 import com.amiami.liquidmusic.domain.model.AppearanceMode
+import com.amiami.liquidmusic.domain.model.ArtworkCornerStyle
+import com.amiami.liquidmusic.domain.model.ArtworkQuality
+import com.amiami.liquidmusic.domain.model.AudioQuality
 import com.amiami.liquidmusic.domain.model.AudioSource
 import com.amiami.liquidmusic.domain.model.EqualizerPreset
+import com.amiami.liquidmusic.domain.model.LyricsAlignment
+import com.amiami.liquidmusic.domain.model.LyricsTimingPolicy
+import com.amiami.liquidmusic.domain.model.NavigationMode
+import com.amiami.liquidmusic.domain.model.SearchSource
 import com.amiami.liquidmusic.domain.model.Track
+import com.amiami.liquidmusic.domain.model.UpdateCheckFrequency
+import com.amiami.liquidmusic.domain.model.YouTubeClientPreference
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -62,6 +71,11 @@ data class SanitizedAndroidExtensions(
     val strongHaptics: Boolean? = null,
     val playbackSpeed: Float? = null,
     val crossfadeEnabled: Boolean? = null,
+    val crossfadeDurationSec: Float? = null,
+    val seekIncrementSec: Int? = null,
+    val audioQuality: AudioQuality? = null,
+    val pauseOnBluetoothDisconnect: Boolean? = null,
+    val autoHeadroomEnabled: Boolean? = null,
     val equalizerEnabled: Boolean? = null,
     val equalizerPreset: EqualizerPreset? = null,
     val equalizerBandLevelsMb: List<Int>? = null,
@@ -69,6 +83,31 @@ data class SanitizedAndroidExtensions(
     val bassBoostStrength: Int? = null,
     val loudnessEnhancerEnabled: Boolean? = null,
     val loudnessTargetGainMb: Int? = null,
+    val virtualizerEnabled: Boolean? = null,
+    val virtualizerStrength: Int? = null,
+    val profileAvatarColorHex: String? = null,
+    val navigationMode: NavigationMode? = null,
+    val startupTab: String? = null,
+    val artworkQuality: ArtworkQuality? = null,
+    val artworkCornerStyle: ArtworkCornerStyle? = null,
+    val autoFetchLyrics: Boolean? = null,
+    val lyricsFontSizeSp: Int? = null,
+    val lyricsAlignment: LyricsAlignment? = null,
+    val keepScreenOnLyrics: Boolean? = null,
+    val lyricsAutoResumeSec: Float? = null,
+    val lyricsTimingPolicy: LyricsTimingPolicy? = null,
+    val audioCacheMaxMb: Int? = null,
+    val wifiOnlyStreaming: Boolean? = null,
+    val wifiOnlyDownload: Boolean? = null,
+    val cacheArtworkOffline: Boolean? = null,
+    val maxPlayHistoryCount: Int? = null,
+    val maxSearchHistoryCount: Int? = null,
+    val defaultSearchSource: SearchSource? = null,
+    val youtubePreferredClient: YouTubeClientPreference? = null,
+    val youtubeAutoRotateClients: Boolean? = null,
+    val dynamicShortcutsEnabled: Boolean? = null,
+    val autoUpdateCheckEnabled: Boolean? = null,
+    val updateCheckFrequency: UpdateCheckFrequency? = null,
 )
 
 data class SanitizedBackupData(
@@ -264,6 +303,11 @@ object WebBackupSanitizer {
             strongHaptics = obj.flagBoolean("strongHaptics"),
             playbackSpeed = obj.finiteDouble("playbackSpeed")?.toFloat(),
             crossfadeEnabled = obj.flagBoolean("crossfadeEnabled"),
+            crossfadeDurationSec = obj.finiteDouble("crossfadeDurationSec")?.toFloat(),
+            seekIncrementSec = obj.finiteDouble("seekIncrementSec")?.toInt(),
+            audioQuality = obj.strictString("audioQuality")?.let { AudioQuality.fromWireValue(it) },
+            pauseOnBluetoothDisconnect = obj.flagBoolean("pauseOnBluetoothDisconnect"),
+            autoHeadroomEnabled = obj.flagBoolean("autoHeadroomEnabled"),
             equalizerEnabled = obj.flagBoolean("equalizerEnabled"),
             equalizerPreset = obj.strictString("equalizerPreset")?.let { EqualizerPreset.fromWireValue(it) },
             equalizerBandLevelsMb = eqBands,
@@ -271,6 +315,34 @@ object WebBackupSanitizer {
             bassBoostStrength = obj.finiteDouble("bassBoostStrength")?.toInt(),
             loudnessEnhancerEnabled = obj.flagBoolean("loudnessEnhancerEnabled"),
             loudnessTargetGainMb = obj.finiteDouble("loudnessTargetGainMb")?.toInt(),
+            virtualizerEnabled = obj.flagBoolean("virtualizerEnabled"),
+            virtualizerStrength = obj.finiteDouble("virtualizerStrength")?.toInt(),
+            profileAvatarColorHex = obj.strictString("profileAvatarColorHex")
+                ?.takeIf { HEX_COLOR_REGEX.matches(it) }?.lowercase(),
+            navigationMode = obj.strictString("navigationMode")?.let { NavigationMode.fromWireValue(it) },
+            startupTab = obj.strictString("startupTab")?.lowercase(),
+            artworkQuality = obj.strictString("artworkQuality")?.let { ArtworkQuality.fromWireValue(it) },
+            artworkCornerStyle = obj.strictString("artworkCornerStyle")?.let { ArtworkCornerStyle.fromWireValue(it) },
+            autoFetchLyrics = obj.flagBoolean("autoFetchLyrics"),
+            lyricsFontSizeSp = obj.finiteDouble("lyricsFontSizeSp")?.toInt(),
+            lyricsAlignment = obj.strictString("lyricsAlignment")?.let { LyricsAlignment.fromWireValue(it) },
+            keepScreenOnLyrics = obj.flagBoolean("keepScreenOnLyrics"),
+            lyricsAutoResumeSec = obj.finiteDouble("lyricsAutoResumeSec")?.toFloat(),
+            lyricsTimingPolicy = obj.strictString("lyricsTimingPolicy")?.let { LyricsTimingPolicy.fromWireValue(it) },
+            audioCacheMaxMb = obj.finiteDouble("audioCacheMaxMb")?.toInt(),
+            wifiOnlyStreaming = obj.flagBoolean("wifiOnlyStreaming"),
+            wifiOnlyDownload = obj.flagBoolean("wifiOnlyDownload"),
+            cacheArtworkOffline = obj.flagBoolean("cacheArtworkOffline"),
+            maxPlayHistoryCount = obj.finiteDouble("maxPlayHistoryCount")?.toInt(),
+            maxSearchHistoryCount = obj.finiteDouble("maxSearchHistoryCount")?.toInt(),
+            defaultSearchSource = obj.strictString("defaultSearchSource")?.let { SearchSource.fromWireValue(it) },
+            youtubePreferredClient = obj.strictString("youtubePreferredClient")
+                ?.let { YouTubeClientPreference.fromWireValue(it) },
+            youtubeAutoRotateClients = obj.flagBoolean("youtubeAutoRotateClients"),
+            dynamicShortcutsEnabled = obj.flagBoolean("dynamicShortcutsEnabled"),
+            autoUpdateCheckEnabled = obj.flagBoolean("autoUpdateCheckEnabled"),
+            updateCheckFrequency = obj.strictString("updateCheckFrequency")
+                ?.let { UpdateCheckFrequency.fromWireValue(it) },
         )
     }
 

@@ -7,7 +7,9 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -61,6 +63,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -72,6 +75,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,11 +83,10 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as colorLerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -116,8 +119,11 @@ import androidx.core.content.ContextCompat
 import com.amiami.liquidmusic.data.lyrics.LrcParser
 import com.amiami.liquidmusic.data.lyrics.LyricSyncInterpolator
 import com.amiami.liquidmusic.data.lyrics.LyricsRepository
+import com.amiami.liquidmusic.domain.model.AppSettings
 import com.amiami.liquidmusic.domain.model.LyricLine
 import com.amiami.liquidmusic.domain.model.Lyrics
+import com.amiami.liquidmusic.domain.model.LyricsAlignment
+import com.amiami.liquidmusic.domain.model.LyricsTimingPolicy
 import com.amiami.liquidmusic.domain.model.RepeatMode
 import com.amiami.liquidmusic.domain.model.Track
 import com.amiami.liquidmusic.playback.PlaybackUiState
@@ -148,6 +154,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -160,6 +168,29 @@ private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
 private const val LYRIC_POLL_INTERVAL_MS = 60L
 private const val LYRIC_MANUAL_SCROLL_PAUSE_MS = 4_000L
 private const val QUEUE_ROW_HEIGHT_DP = 60f
+
+@Immutable
+private data class NowPlayingMetaState(
+    val currentTrack: Track? = null,
+    val queue: List<Track> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val autoplayEnabled: Boolean = true,
+    val crossfadeEnabled: Boolean = false,
+)
+
+@Immutable
+private data class NowPlayingEdgeScrimColors(
+    val top: Color = Color(0xFF1A1B20),
+    val bottom: Color = Color(0xFF0A0B0F),
+)
+
+private val LocalNowPlayingEdgeScrimColors = staticCompositionLocalOf { NowPlayingEdgeScrimColors() }
 
 enum class NowPlayingStageMode {
     ARTWORK,
@@ -308,6 +339,7 @@ fun NowPlayingOverlay(
     readLivePositionMs: () -> Long,
     favoriteIds: Set<String>,
     reduceMotion: Boolean,
+    settings: AppSettings = AppSettings(),
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -359,27 +391,67 @@ fun NowPlayingOverlay(
 
     if (!mounted) return
 
-    val playbackState by playbackStateFlow.collectAsState()
+    // Collect ONLY non-position metadata at overlay root so the 4Hz positionMs ticker never
+    // recomposes artwork, wallpaper gradients, layerBackdrop, or controls.
+    val metaState by remember(playbackStateFlow) {
+        playbackStateFlow.map {
+            NowPlayingMetaState(
+                currentTrack = it.currentTrack,
+                queue = it.queue,
+                currentIndex = it.currentIndex,
+                isPlaying = it.isPlaying,
+                isBuffering = it.isBuffering,
+                durationMs = it.durationMs,
+                playbackSpeed = it.playbackSpeed,
+                shuffleEnabled = it.shuffleEnabled,
+                repeatMode = it.repeatMode,
+                autoplayEnabled = it.autoplayEnabled,
+                crossfadeEnabled = it.crossfadeEnabled,
+            )
+        }.distinctUntilChanged()
+    }.collectAsState(initial = NowPlayingMetaState())
     val audioEffectState by audioEffectStateFlow.collectAsState()
     val outputDevice by outputDeviceFlow.collectAsState()
     val lyricOffsets by lyricOffsetsFlow.collectAsState(initial = emptyMap())
-    val track = playbackState.currentTrack
+    val track = metaState.currentTrack
     val isFavorite = track?.id in favoriteIds
     val currentTrackId = track?.id
     val lyricOffsetSec = currentTrackId?.let { lyricOffsets[it] } ?: 0.0
 
-    // Fetch & cache LRCLIB lyrics for the current track
+    // Keep screen on while Lyrics view is open (respects settings.keepScreenOnLyrics)
+    val hostActivity = LocalActivity.current
+    val keepScreenOn = visible && stageMode == NowPlayingStageMode.LYRICS && settings.keepScreenOnLyrics
+    DisposableEffect(hostActivity, keepScreenOn) {
+        val window = hostActivity?.window
+        if (keepScreenOn && window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (keepScreenOn && window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    // Fetch & cache LRCLIB lyrics for the current track (respects settings.autoFetchLyrics)
     var lyricsRetryNonce by remember { mutableIntStateOf(0) }
     var lyricsLoading by remember { mutableStateOf(false) }
     var lyricsData by remember { mutableStateOf<Lyrics?>(null) }
     var lyricsLoadedTrackId by remember { mutableStateOf<String?>(null) }
+    var manualFetchTrackId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(currentTrackId, lyricsRetryNonce) {
+    LaunchedEffect(currentTrackId, lyricsRetryNonce, settings.autoFetchLyrics, manualFetchTrackId) {
         val activeTrack = track
         if (activeTrack == null) {
             lyricsData = null
             lyricsLoadedTrackId = null
             lyricsLoading = false
+            return@LaunchedEffect
+        }
+        if (!settings.autoFetchLyrics && manualFetchTrackId != activeTrack.id && lyricsLoadedTrackId != activeTrack.id) {
+            lyricsData = null
+            lyricsLoading = false
+            onLyricsAvailabilityChanged(activeTrack.id, false)
             return@LaunchedEffect
         }
         val force = lyricsRetryNonce > 0 && lyricsLoadedTrackId == activeTrack.id
@@ -396,39 +468,12 @@ fun NowPlayingOverlay(
         onLyricsAvailabilityChanged(activeTrack.id, fetched?.hasAnyText == true)
     }
 
-    // High-precision monotonic playback position polled at ~60ms ONLY while Lyrics mode is visible & playing
-    var liveLyricsPositionMs by remember { mutableLongStateOf(playbackState.positionMs) }
-    LaunchedEffect(currentTrackId, playbackState.positionMs) {
-        liveLyricsPositionMs = playbackState.positionMs
-    }
-    LaunchedEffect(visible, stageMode, playbackState.isPlaying, currentTrackId, playbackState.playbackSpeed) {
-        if (!visible || stageMode != NowPlayingStageMode.LYRICS || !playbackState.isPlaying) {
-            liveLyricsPositionMs = readLivePositionMs()
-            return@LaunchedEffect
-        }
-        while (isActive) {
-            val latest = playbackStateFlow.value
-            val direct = readLivePositionMs()
-            val interpolated = LyricSyncInterpolator.computePositionMs(
-                anchorPositionMs = latest.positionMs,
-                anchorElapsedRealtimeMs = latest.positionUpdatedElapsedMs,
-                nowElapsedRealtimeMs = SystemClock.elapsedRealtime(),
-                isPlaying = latest.isPlaying,
-                playbackSpeed = latest.playbackSpeed,
-                durationMs = latest.durationMs,
-            )
-            liveLyricsPositionMs = if (abs(direct - latest.positionMs) > 8L || latest.positionUpdatedElapsedMs <= 0L) {
-                direct
-            } else {
-                interpolated
-            }
-            delay(LYRIC_POLL_INTERVAL_MS)
-        }
-    }
-
+    var seekRevision by remember { mutableIntStateOf(0) }
+    var lastSeekTargetMs by remember { mutableLongStateOf(0L) }
     val handleSeekTo: (Long) -> Unit = remember(onSeekTo) {
         { targetMs ->
-            liveLyricsPositionMs = targetMs.coerceAtLeast(0L)
+            lastSeekTargetMs = targetMs.coerceAtLeast(0L)
+            seekRevision++
             onSeekTo(targetMs)
         }
     }
@@ -482,6 +527,28 @@ fun NowPlayingOverlay(
     val animatedTop by animateColorAsState(extractedPalette.top, colorAnimSpec, label = "NpBgTop")
     val animatedMid by animateColorAsState(extractedPalette.mid, colorAnimSpec, label = "NpBgMid")
     val animatedBottom by animateColorAsState(extractedPalette.bottom, colorAnimSpec, label = "NpBgBottom")
+    val wallpaperVerticalBrush = remember(animatedTop, animatedMid, animatedBottom) {
+        Brush.verticalGradient(
+            0f to animatedTop,
+            0.48f to animatedMid,
+            0.82f to animatedBottom,
+            1f to Color(0xFF06070A),
+        )
+    }
+    val wallpaperRadialBrush = remember(animatedTop) {
+        Brush.radialGradient(
+            0f to animatedTop.copy(alpha = 0.35f),
+            1f to Color.Transparent,
+            center = Offset(540f, 360f),
+            radius = 960f,
+        )
+    }
+    val edgeScrimColors = remember(animatedTop, animatedMid, animatedBottom) {
+        NowPlayingEdgeScrimColors(
+            top = colorLerp(animatedTop, animatedMid, 0.35f),
+            bottom = colorLerp(animatedMid, animatedBottom, 0.72f),
+        )
+    }
 
     val settleDrag: (Float) -> Unit = remember(density, scope) {
         { velocityYPx ->
@@ -626,26 +693,15 @@ fun NowPlayingOverlay(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color(0xFF08090C))
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to animatedTop,
-                                    0.48f to animatedMid,
-                                    0.82f to animatedBottom,
-                                    1f to Color(0xFF06070A),
-                                ),
-                            )
-                            .background(
-                                Brush.radialGradient(
-                                    0f to animatedTop.copy(alpha = 0.35f),
-                                    1f to Color.Transparent,
-                                    center = Offset(540f, 360f),
-                                    radius = 960f,
-                                ),
-                            ),
+                            .background(wallpaperVerticalBrush)
+                            .background(wallpaperRadialBrush),
                     )
                 },
                 overlay = { _ ->
-                    CompositionLocalProvider(LocalGlassColors provides darkOverlayColors) {
+                    CompositionLocalProvider(
+                        LocalGlassColors provides darkOverlayColors,
+                        LocalNowPlayingEdgeScrimColors provides edgeScrimColors,
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -688,14 +744,22 @@ fun NowPlayingOverlay(
                                     NowPlayingTwoColumnStage(
                                         mode = stageMode,
                                         track = track,
-                                        playbackState = playbackState,
-                                        livePositionMs = liveLyricsPositionMs,
+                                        metaState = metaState,
+                                        visible = visible,
+                                        playbackStateFlow = playbackStateFlow,
+                                        readLivePositionMs = readLivePositionMs,
+                                        seekRevision = seekRevision,
+                                        lastSeekTargetMs = lastSeekTargetMs,
                                         lyrics = lyricsData,
                                         lyricsLoading = lyricsLoading,
                                         lyricOffsetSec = lyricOffsetSec,
+                                        lyricsSettings = settings,
                                         reduceMotion = reduceMotion,
                                         onSeekTo = handleSeekTo,
-                                        onRetryLyrics = { lyricsRetryNonce++ },
+                                        onRetryLyrics = {
+                                            manualFetchTrackId = track.id
+                                            lyricsRetryNonce++
+                                        },
                                         onToggleShuffle = onToggleShuffle,
                                         onCycleRepeat = onCycleRepeat,
                                         onToggleAutoplay = onToggleAutoplay,
@@ -710,7 +774,10 @@ fun NowPlayingOverlay(
                                     )
                                     NowPlayingControlsColumn(
                                         track = track,
-                                        playbackState = playbackState,
+                                        metaState = metaState,
+                                        playbackStateFlow = playbackStateFlow,
+                                        seekRevision = seekRevision,
+                                        lastSeekTargetMs = lastSeekTargetMs,
                                         audioEffectState = audioEffectState,
                                         outputDevice = outputDevice,
                                         isFavorite = isFavorite,
@@ -765,11 +832,16 @@ fun NowPlayingOverlay(
                                         lastSecondaryMode = lastSecondaryMode,
                                         track = track,
                                         isFavorite = isFavorite,
-                                        playbackState = playbackState,
-                                        livePositionMs = liveLyricsPositionMs,
+                                        metaState = metaState,
+                                        visible = visible,
+                                        playbackStateFlow = playbackStateFlow,
+                                        readLivePositionMs = readLivePositionMs,
+                                        seekRevision = seekRevision,
+                                        lastSeekTargetMs = lastSeekTargetMs,
                                         lyrics = lyricsData,
                                         lyricsLoading = lyricsLoading,
                                         lyricOffsetSec = lyricOffsetSec,
+                                        lyricsSettings = settings,
                                         reduceMotion = reduceMotion,
                                         onTapCompactArtwork = { onStageModeChange(NowPlayingStageMode.ARTWORK) },
                                         onToggleFavorite = { onToggleFavorite(track) },
@@ -779,7 +851,10 @@ fun NowPlayingOverlay(
                                             onGoToArtist(track.artist)
                                         },
                                         onSeekTo = handleSeekTo,
-                                        onRetryLyrics = { lyricsRetryNonce++ },
+                                        onRetryLyrics = {
+                                            manualFetchTrackId = track.id
+                                            lyricsRetryNonce++
+                                        },
                                         onToggleShuffle = onToggleShuffle,
                                         onCycleRepeat = onCycleRepeat,
                                         onToggleAutoplay = onToggleAutoplay,
@@ -796,7 +871,10 @@ fun NowPlayingOverlay(
 
                                     NowPlayingControlsColumn(
                                         track = track,
-                                        playbackState = playbackState,
+                                        metaState = metaState,
+                                        playbackStateFlow = playbackStateFlow,
+                                        seekRevision = seekRevision,
+                                        lastSeekTargetMs = lastSeekTargetMs,
                                         audioEffectState = audioEffectState,
                                         outputDevice = outputDevice,
                                         isFavorite = isFavorite,
@@ -859,11 +937,16 @@ private fun NowPlayingMorphStage(
     lastSecondaryMode: NowPlayingStageMode,
     track: Track,
     isFavorite: Boolean,
-    playbackState: PlaybackUiState,
-    livePositionMs: Long,
+    metaState: NowPlayingMetaState,
+    visible: Boolean,
+    playbackStateFlow: StateFlow<PlaybackUiState>,
+    readLivePositionMs: () -> Long,
+    seekRevision: Int,
+    lastSeekTargetMs: Long,
     lyrics: Lyrics?,
     lyricsLoading: Boolean,
     lyricOffsetSec: Double,
+    lyricsSettings: AppSettings,
     reduceMotion: Boolean,
     onTapCompactArtwork: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -890,7 +973,7 @@ private fun NowPlayingMorphStage(
         label = "NpCompactMorph",
     )
     val artPlayScale by animateFloatAsState(
-        targetValue = if (playbackState.isPlaying || reduceMotion) 1f else 0.88f,
+        targetValue = if (metaState.isPlaying || reduceMotion) 1f else 0.88f,
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 280f),
         label = "ArtworkPlayScale",
     )
@@ -921,7 +1004,7 @@ private fun NowPlayingMorphStage(
                 ) { panelMode ->
                     if (panelMode == NowPlayingStageMode.QUEUE) {
                         NowPlayingQueueStage(
-                            playbackState = playbackState,
+                            metaState = metaState,
                             onToggleShuffle = onToggleShuffle,
                             onCycleRepeat = onCycleRepeat,
                             onToggleAutoplay = onToggleAutoplay,
@@ -937,8 +1020,14 @@ private fun NowPlayingMorphStage(
                             trackId = track.id,
                             lyrics = lyrics,
                             isLoading = lyricsLoading,
-                            livePositionMs = livePositionMs,
+                            isActivePolling = visible && stageMode == NowPlayingStageMode.LYRICS && metaState.isPlaying,
+                            playbackSpeed = metaState.playbackSpeed,
+                            playbackStateFlow = playbackStateFlow,
+                            readLivePositionMs = readLivePositionMs,
+                            seekRevision = seekRevision,
+                            lastSeekTargetMs = lastSeekTargetMs,
                             lyricOffsetSec = lyricOffsetSec,
+                            lyricsSettings = lyricsSettings,
                             reduceMotion = reduceMotion,
                             onSeekTo = onSeekTo,
                             onRetry = onRetryLyrics,
@@ -1062,11 +1151,16 @@ private fun NowPlayingMorphStage(
 private fun NowPlayingTwoColumnStage(
     mode: NowPlayingStageMode,
     track: Track,
-    playbackState: PlaybackUiState,
-    livePositionMs: Long,
+    metaState: NowPlayingMetaState,
+    visible: Boolean,
+    playbackStateFlow: StateFlow<PlaybackUiState>,
+    readLivePositionMs: () -> Long,
+    seekRevision: Int,
+    lastSeekTargetMs: Long,
     lyrics: Lyrics?,
     lyricsLoading: Boolean,
     lyricOffsetSec: Double,
+    lyricsSettings: AppSettings,
     reduceMotion: Boolean,
     onSeekTo: (Long) -> Unit,
     onRetryLyrics: () -> Unit,
@@ -1081,7 +1175,7 @@ private fun NowPlayingTwoColumnStage(
     modifier: Modifier = Modifier,
 ) {
     val artScale by animateFloatAsState(
-        targetValue = if (playbackState.isPlaying || reduceMotion) 1f else 0.88f,
+        targetValue = if (metaState.isPlaying || reduceMotion) 1f else 0.88f,
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 280f),
         label = "ArtworkScaleWide",
     )
@@ -1125,8 +1219,14 @@ private fun NowPlayingTwoColumnStage(
                         trackId = track.id,
                         lyrics = lyrics,
                         isLoading = lyricsLoading,
-                        livePositionMs = livePositionMs,
+                        isActivePolling = visible && mode == NowPlayingStageMode.LYRICS && metaState.isPlaying,
+                        playbackSpeed = metaState.playbackSpeed,
+                        playbackStateFlow = playbackStateFlow,
+                        readLivePositionMs = readLivePositionMs,
+                        seekRevision = seekRevision,
+                        lastSeekTargetMs = lastSeekTargetMs,
                         lyricOffsetSec = lyricOffsetSec,
+                        lyricsSettings = lyricsSettings,
                         reduceMotion = reduceMotion,
                         onSeekTo = onSeekTo,
                         onRetry = onRetryLyrics,
@@ -1136,7 +1236,7 @@ private fun NowPlayingTwoColumnStage(
 
                 NowPlayingStageMode.QUEUE -> {
                     NowPlayingQueueStage(
-                        playbackState = playbackState,
+                        metaState = metaState,
                         onToggleShuffle = onToggleShuffle,
                         onCycleRepeat = onCycleRepeat,
                         onToggleAutoplay = onToggleAutoplay,
@@ -1158,15 +1258,32 @@ private fun NowPlayingLyricsStage(
     trackId: String,
     lyrics: Lyrics?,
     isLoading: Boolean,
-    livePositionMs: Long,
+    isActivePolling: Boolean,
+    playbackSpeed: Float,
+    playbackStateFlow: StateFlow<PlaybackUiState>,
+    readLivePositionMs: () -> Long,
+    seekRevision: Int,
+    lastSeekTargetMs: Long,
     lyricOffsetSec: Double,
+    lyricsSettings: AppSettings,
     reduceMotion: Boolean,
     onSeekTo: (Long) -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Timing offset controls live inside TrackContextMenu ("...") -> LyricOffsetOverlay
-    // so the lyrics list enjoys the full viewport height.
+    val textAlign = if (lyricsSettings.lyricsAlignment == LyricsAlignment.CENTER) {
+        TextAlign.Center
+    } else {
+        TextAlign.Start
+    }
+    val fontSizeSp = lyricsSettings.lyricsFontSizeSp.coerceIn(16, 36)
+    val lineHeightSp = (fontSizeSp * 1.38f).roundToInt()
+    val preferPlain = lyricsSettings.lyricsTimingPolicy == LyricsTimingPolicy.PLAIN_ONLY
+    val plainContent = remember(lyrics) {
+        lyrics?.plain?.trim()?.takeIf { it.isNotEmpty() }
+            ?: lyrics?.synced?.filterNot { it.isInterlude }?.joinToString("\n") { it.text }.orEmpty()
+    }
+
     Box(modifier = modifier) {
         when {
             isLoading -> {
@@ -1188,19 +1305,41 @@ private fun NowPlayingLyricsStage(
                 }
             }
 
-            lyrics?.hasSynced == true -> {
-                SyncedLyricsList(
-                    trackId = trackId,
-                    lines = lyrics.synced.orEmpty(),
-                    livePositionMs = livePositionMs,
-                    lyricOffsetSec = lyricOffsetSec,
-                    reduceMotion = reduceMotion,
-                    onSeekTo = onSeekTo,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            !preferPlain && lyrics?.hasSynced == true -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (lyricsSettings.lyricsTimingPolicy == LyricsTimingPolicy.MANUAL_OFFSET && lyricOffsetSec != 0.0) {
+                        Text(
+                            text = String.format("タイミング補正 %+.1f 秒", lyricOffsetSec),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White.copy(alpha = 0.65f),
+                            textAlign = textAlign,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp),
+                        )
+                    }
+                    SyncedLyricsList(
+                        trackId = trackId,
+                        lines = lyrics.synced.orEmpty(),
+                        isActivePolling = isActivePolling,
+                        playbackSpeed = playbackSpeed,
+                        playbackStateFlow = playbackStateFlow,
+                        readLivePositionMs = readLivePositionMs,
+                        seekRevision = seekRevision,
+                        lastSeekTargetMs = lastSeekTargetMs,
+                        lyricOffsetSec = lyricOffsetSec,
+                        fontSizeSp = fontSizeSp,
+                        lineHeightSp = lineHeightSp,
+                        textAlign = textAlign,
+                        autoResumePauseMs = (lyricsSettings.lyricsAutoResumeSec * 1000f).roundToLong().coerceIn(1_500L, 10_000L),
+                        reduceMotion = reduceMotion,
+                        onSeekTo = onSeekTo,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                }
             }
 
-            lyrics != null && lyrics.plain.isNotBlank() -> {
+            plainContent.isNotBlank() -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1214,18 +1353,22 @@ private fun NowPlayingLyricsStage(
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Text(
-                            text = "同期なし歌詞",
+                            text = if (preferPlain) "プレーン歌詞表示" else "同期なし歌詞",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White.copy(alpha = 0.52f),
+                            textAlign = textAlign,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            text = lyrics.plain.trim(),
+                            text = plainContent,
                             style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = 21.sp,
-                                lineHeight = 32.sp,
+                                fontSize = fontSizeSp.sp,
+                                lineHeight = lineHeightSp.sp,
                                 fontWeight = FontWeight.Bold,
                             ),
                             color = Color.White.copy(alpha = 0.88f),
+                            textAlign = textAlign,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -1247,12 +1390,16 @@ private fun NowPlayingLyricsStage(
                             tint = Color.White.copy(alpha = 0.58f),
                         )
                         Text(
-                            text = "この曲の歌詞は見つかりませんでした",
+                            text = if (!lyricsSettings.autoFetchLyrics) {
+                                "歌詞の自動取得はオフになっています"
+                            } else {
+                                "この曲の歌詞は見つかりませんでした"
+                            },
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White.copy(alpha = 0.88f),
                         )
                         Text(
-                            text = "再取得",
+                            text = if (!lyricsSettings.autoFetchLyrics) "歌詞を取得" else "再取得",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White,
                             modifier = Modifier
@@ -1272,8 +1419,17 @@ private fun NowPlayingLyricsStage(
 private fun SyncedLyricsList(
     trackId: String,
     lines: List<LyricLine>,
-    livePositionMs: Long,
+    isActivePolling: Boolean,
+    playbackSpeed: Float,
+    playbackStateFlow: StateFlow<PlaybackUiState>,
+    readLivePositionMs: () -> Long,
+    seekRevision: Int,
+    lastSeekTargetMs: Long,
     lyricOffsetSec: Double,
+    fontSizeSp: Int,
+    lineHeightSp: Int,
+    textAlign: TextAlign,
+    autoResumePauseMs: Long,
     reduceMotion: Boolean,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -1284,24 +1440,58 @@ private fun SyncedLyricsList(
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var manualScrollPaused by remember { mutableStateOf(false) }
 
+    // 60ms monotonic polling isolated strictly inside SyncedLyricsList
+    var livePositionMs by remember(trackId) { mutableLongStateOf(readLivePositionMs()) }
+    LaunchedEffect(seekRevision) {
+        if (seekRevision > 0) {
+            livePositionMs = lastSeekTargetMs
+        }
+    }
+    LaunchedEffect(isActivePolling, trackId, playbackSpeed) {
+        livePositionMs = readLivePositionMs()
+        if (!isActivePolling) return@LaunchedEffect
+        while (isActive) {
+            val latest = playbackStateFlow.value
+            val direct = readLivePositionMs()
+            val interpolated = LyricSyncInterpolator.computePositionMs(
+                anchorPositionMs = latest.positionMs,
+                anchorElapsedRealtimeMs = latest.positionUpdatedElapsedMs,
+                nowElapsedRealtimeMs = SystemClock.elapsedRealtime(),
+                isPlaying = latest.isPlaying,
+                playbackSpeed = latest.playbackSpeed,
+                durationMs = latest.durationMs,
+            )
+            livePositionMs = if (abs(direct - latest.positionMs) > 8L || latest.positionUpdatedElapsedMs <= 0L) {
+                direct
+            } else {
+                interpolated
+            }
+            delay(LYRIC_POLL_INTERVAL_MS)
+        }
+    }
+
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(isDragged) {
         if (isDragged) {
             manualScrollPaused = true
         }
     }
-    LaunchedEffect(manualScrollPaused, isDragged) {
+    LaunchedEffect(manualScrollPaused, isDragged, autoResumePauseMs) {
         if (manualScrollPaused && !isDragged) {
-            delay(LYRIC_MANUAL_SCROLL_PAUSE_MS)
+            delay(autoResumePauseMs)
             manualScrollPaused = false
         }
     }
 
-    val activeIndex = LrcParser.activeLineIndex(
-        lines = lines,
-        positionSec = livePositionMs / 1000.0,
-        offsetSec = lyricOffsetSec,
-    )
+    val activeIndex by remember(lines, lyricOffsetSec) {
+        derivedStateOf {
+            LrcParser.activeLineIndex(
+                lines = lines,
+                positionSec = livePositionMs / 1000.0,
+                offsetSec = lyricOffsetSec,
+            )
+        }
+    }
 
     LaunchedEffect(activeIndex, manualScrollPaused, trackId, viewportHeightPx) {
         if (manualScrollPaused || activeIndex < 0 || activeIndex >= lines.size) return@LaunchedEffect
@@ -1327,6 +1517,7 @@ private fun SyncedLyricsList(
             itemsIndexed(
                 items = lines,
                 key = { idx, line -> "${trackId}_${idx}_${line.timeSec}" },
+                contentType = { _, _ -> "lyric_line" },
             ) { idx, line ->
                 val isActive = idx == activeIndex
                 val targetColor = if (isActive) Color.White else Color.White.copy(alpha = 0.34f)
@@ -1338,11 +1529,12 @@ private fun SyncedLyricsList(
                 Text(
                     text = if (line.isInterlude) "♪" else line.text,
                     style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = if (line.isInterlude) 26.sp else 23.sp,
-                        lineHeight = 32.sp,
+                        fontSize = if (line.isInterlude) (fontSizeSp + 3).sp else fontSizeSp.sp,
+                        lineHeight = lineHeightSp.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                     color = animatedColor,
+                    textAlign = textAlign,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
@@ -1393,24 +1585,47 @@ private fun SyncedLyricsList(
     }
 }
 
-private fun Modifier.verticalFadeMask(): Modifier = this
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-    .drawWithContent {
+/**
+ * Lightweight top/bottom edge fade scrim replacing `CompositingStrategy.Offscreen` +
+ * `BlendMode.DstIn` so scrolling lyrics & queue never allocate a full-size offscreen render buffer.
+ */
+@Composable
+private fun Modifier.verticalFadeMask(): Modifier {
+    val scrim = LocalNowPlayingEdgeScrimColors.current
+    return this.drawWithContent {
         drawContent()
-        drawRect(
-            brush = Brush.verticalGradient(
-                0f to Color.Transparent,
-                0.08f to Color.Black,
-                0.86f to Color.Black,
-                1f to Color.Transparent,
-            ),
-            blendMode = BlendMode.DstIn,
-        )
+        val topH = size.height * 0.09f
+        if (topH > 1f) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0f to scrim.top,
+                    1f to scrim.top.copy(alpha = 0f),
+                    startY = 0f,
+                    endY = topH,
+                ),
+                size = androidx.compose.ui.geometry.Size(size.width, topH),
+            )
+        }
+        val botH = size.height * 0.14f
+        if (botH > 1f) {
+            val botStart = size.height - botH
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0f to scrim.bottom.copy(alpha = 0f),
+                    1f to scrim.bottom,
+                    startY = botStart,
+                    endY = size.height,
+                ),
+                topLeft = Offset(0f, botStart),
+                size = androidx.compose.ui.geometry.Size(size.width, botH),
+            )
+        }
     }
+}
 
 @Composable
 private fun NowPlayingQueueStage(
-    playbackState: PlaybackUiState,
+    metaState: NowPlayingMetaState,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleAutoplay: () -> Unit,
@@ -1421,11 +1636,11 @@ private fun NowPlayingQueueStage(
     onClearUpcoming: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val currentIdx = playbackState.currentIndex
+    val currentIdx = metaState.currentIndex
     val upcomingStartIdx = if (currentIdx >= 0) currentIdx + 1 else 0
-    val upcomingTracks = remember(playbackState.queue, upcomingStartIdx) {
-        if (upcomingStartIdx < playbackState.queue.size) {
-            playbackState.queue.subList(upcomingStartIdx, playbackState.queue.size).toList()
+    val upcomingTracks = remember(metaState.queue, upcomingStartIdx) {
+        if (upcomingStartIdx < metaState.queue.size) {
+            metaState.queue.subList(upcomingStartIdx, metaState.queue.size).toList()
         } else {
             emptyList()
         }
@@ -1446,36 +1661,36 @@ private fun NowPlayingQueueStage(
             QueueModePillButton(
                 icon = LiquidMusicIcons.Shuffle,
                 contentDescription = "シャッフル",
-                active = playbackState.shuffleEnabled,
+                active = metaState.shuffleEnabled,
                 onClick = onToggleShuffle,
                 modifier = Modifier.weight(1f),
             )
             QueueModePillButton(
-                icon = if (playbackState.repeatMode == RepeatMode.ONE) {
+                icon = if (metaState.repeatMode == RepeatMode.ONE) {
                     LiquidMusicIcons.Repeat1
                 } else {
                     LiquidMusicIcons.Repeat
                 },
-                contentDescription = when (playbackState.repeatMode) {
+                contentDescription = when (metaState.repeatMode) {
                     RepeatMode.OFF -> "リピート オフ"
                     RepeatMode.ALL -> "全曲リピート"
                     RepeatMode.ONE -> "1曲リピート"
                 },
-                active = playbackState.repeatMode != RepeatMode.OFF,
+                active = metaState.repeatMode != RepeatMode.OFF,
                 onClick = onCycleRepeat,
                 modifier = Modifier.weight(1f),
             )
             QueueModePillButton(
                 icon = LiquidMusicIcons.Infinity,
                 contentDescription = "自動再生",
-                active = playbackState.autoplayEnabled,
+                active = metaState.autoplayEnabled,
                 onClick = onToggleAutoplay,
                 modifier = Modifier.weight(1f),
             )
             QueueModePillButton(
                 icon = LiquidMusicIcons.Xfade,
                 contentDescription = "クロスフェード",
-                active = playbackState.crossfadeEnabled,
+                active = metaState.crossfadeEnabled,
                 onClick = onToggleCrossfade,
                 modifier = Modifier.weight(1f),
             )
@@ -1799,7 +2014,10 @@ private fun NowPlayingReorderableQueueList(
 @Composable
 private fun NowPlayingControlsColumn(
     track: Track,
-    playbackState: PlaybackUiState,
+    metaState: NowPlayingMetaState,
+    playbackStateFlow: StateFlow<PlaybackUiState>,
+    seekRevision: Int,
+    lastSeekTargetMs: Long,
     audioEffectState: AudioEffectState,
     outputDevice: AudioOutputDevice,
     isFavorite: Boolean,
@@ -1821,22 +2039,10 @@ private fun NowPlayingControlsColumn(
 ) {
     val haptics = LocalHapticFeedback.current
     var moreAnchor by remember { mutableStateOf<Rect?>(null) }
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubFraction by remember { mutableFloatStateOf(0f) }
 
     val (systemVolume, onSystemVolumeChange) = rememberSystemMusicVolumeState()
     var isVolumeDragging by remember { mutableStateOf(false) }
     var volumeDragFraction by remember { mutableFloatStateOf(systemVolume) }
-
-    val durationMs = playbackState.durationMs.coerceAtLeast(0L)
-    val liveFraction = if (durationMs > 0L) {
-        (playbackState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val shownFraction = if (isScrubbing) scrubFraction else liveFraction
-    val shownPositionMs = if (isScrubbing) (durationMs * scrubFraction).roundToLong() else playbackState.positionMs
-    val remainingMs = (durationMs - shownPositionMs).coerceAtLeast(0L)
     val shownVolume = if (isVolumeDragging) volumeDragFraction else systemVolume
 
     Column(
@@ -1912,77 +2118,17 @@ private fun NowPlayingControlsColumn(
             }
         }
 
-        // Apple Music-style thumbless white seek bar + timestamps & EQ sheet pill
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            GlasmioSlider(
-                value = shownFraction,
-                onValueChange = { next ->
-                    isScrubbing = true
-                    scrubFraction = next
-                },
-                onDragStateChange = { dragging ->
-                    isScrubbing = dragging
-                    onSliderDragStateChange(dragging)
-                },
-                onValueChangeFinished = {
-                    val targetMs = (durationMs * scrubFraction).roundToLong()
-                    isScrubbing = false
-                    onSeekTo(targetMs)
-                },
-                enabled = durationMs > 0L,
-                sliderStyle = GlasmioSliderStyle.Thumbless,
-                minimumTrackTintColor = Color.White.copy(alpha = 0.88f),
-                maximumTrackTintColor = Color.White.copy(alpha = 0.24f),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = formatDurationMs(shownPositionMs).ifEmpty { "0:00" },
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = Color.White.copy(alpha = 0.56f),
-                )
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(
-                            if (audioEffectState.equalizerEnabled) Color.White.copy(alpha = 0.22f)
-                            else Color.White.copy(alpha = 0.12f),
-                        )
-                        .clickable(role = Role.Button, onClickLabel = "イコライザー設定を開く") {
-                            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                            onOpenEqualizerSheet()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    LiquidIcon(
-                        symbol = GlassSymbol.Vector(Heroicons.Outline.AdjustmentsHorizontal),
-                        contentDescription = null,
-                        size = 11.dp,
-                        tint = Color.White.copy(alpha = 0.88f),
-                    )
-                    Text(
-                        text = if (audioEffectState.equalizerEnabled) "EQ オン" else "EQ",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = Color.White.copy(alpha = 0.88f),
-                        maxLines = 1,
-                    )
-                }
-                Text(
-                    text = "-${formatDurationMs(remainingMs).ifEmpty { "0:00" }}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = Color.White.copy(alpha = 0.56f),
-                )
-            }
-        }
+        // Isolated leaf seek bar collects positionMs ticks without recomposing transport/artwork
+        NowPlayingSeekBar(
+            playbackStateFlow = playbackStateFlow,
+            durationMs = metaState.durationMs,
+            seekRevision = seekRevision,
+            lastSeekTargetMs = lastSeekTargetMs,
+            equalizerEnabled = audioEffectState.equalizerEnabled,
+            onSeekTo = onSeekTo,
+            onOpenEqualizerSheet = onOpenEqualizerSheet,
+            onSliderDragStateChange = onSliderDragStateChange,
+        )
 
         // Main transport controls using original softly-rounded LiquidMusic vectors
         Row(
@@ -2000,7 +2146,7 @@ private fun NowPlayingControlsColumn(
                 pressedScale = 0.86f,
                 onClick = onSkipPrevious,
             )
-            if (playbackState.isBuffering) {
+            if (metaState.isBuffering) {
                 Box(
                     modifier = Modifier
                         .size(68.dp)
@@ -2014,8 +2160,8 @@ private fun NowPlayingControlsColumn(
                 }
             } else {
                 NowPlayingTransportButton(
-                    icon = if (playbackState.isPlaying) LiquidMusicIcons.TransportPause else LiquidMusicIcons.TransportPlay,
-                    contentDescription = if (playbackState.isPlaying) "一時停止" else "再生",
+                    icon = if (metaState.isPlaying) LiquidMusicIcons.TransportPause else LiquidMusicIcons.TransportPlay,
+                    contentDescription = if (metaState.isPlaying) "一時停止" else "再生",
                     touchSize = 68.dp,
                     iconSize = 48.dp,
                     pressedScale = 0.84f,
@@ -2141,6 +2287,121 @@ private fun NowPlayingControlsColumn(
                     onClick = onToggleQueue,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingSeekBar(
+    playbackStateFlow: StateFlow<PlaybackUiState>,
+    durationMs: Long,
+    seekRevision: Int,
+    lastSeekTargetMs: Long,
+    equalizerEnabled: Boolean,
+    onSeekTo: (Long) -> Unit,
+    onOpenEqualizerSheet: () -> Unit,
+    onSliderDragStateChange: (Boolean) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val safeDurationMs = durationMs.coerceAtLeast(0L)
+    val rawPositionMs by remember(playbackStateFlow) {
+        playbackStateFlow.map { it.positionMs }.distinctUntilChanged()
+    }.collectAsState(initial = playbackStateFlow.value.positionMs)
+
+    var overridePosMs by remember { mutableLongStateOf(-1L) }
+    LaunchedEffect(seekRevision) {
+        if (seekRevision > 0) {
+            overridePosMs = lastSeekTargetMs
+        }
+    }
+    LaunchedEffect(rawPositionMs) {
+        if (overridePosMs >= 0L && abs(rawPositionMs - overridePosMs) <= 600L) {
+            overridePosMs = -1L
+        }
+    }
+    val effectivePositionMs = if (overridePosMs >= 0L) overridePosMs else rawPositionMs
+
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    val liveFraction = if (safeDurationMs > 0L) {
+        (effectivePositionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val shownFraction = if (isScrubbing) scrubFraction else liveFraction
+    val shownPositionMs = if (isScrubbing) (safeDurationMs * scrubFraction).roundToLong() else effectivePositionMs
+    val remainingMs = (safeDurationMs - shownPositionMs).coerceAtLeast(0L)
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        GlasmioSlider(
+            value = shownFraction,
+            onValueChange = { next ->
+                isScrubbing = true
+                scrubFraction = next
+            },
+            onDragStateChange = { dragging ->
+                isScrubbing = dragging
+                onSliderDragStateChange(dragging)
+            },
+            onValueChangeFinished = {
+                val targetMs = (safeDurationMs * scrubFraction).roundToLong()
+                isScrubbing = false
+                overridePosMs = targetMs
+                onSeekTo(targetMs)
+            },
+            enabled = safeDurationMs > 0L,
+            sliderStyle = GlasmioSliderStyle.Thumbless,
+            minimumTrackTintColor = Color.White.copy(alpha = 0.88f),
+            maximumTrackTintColor = Color.White.copy(alpha = 0.24f),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = formatDurationMs(shownPositionMs).ifEmpty { "0:00" },
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = Color.White.copy(alpha = 0.56f),
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        if (equalizerEnabled) Color.White.copy(alpha = 0.22f)
+                        else Color.White.copy(alpha = 0.12f),
+                    )
+                    .clickable(role = Role.Button, onClickLabel = "イコライザー設定を開く") {
+                        haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                        onOpenEqualizerSheet()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                LiquidIcon(
+                    symbol = GlassSymbol.Vector(Heroicons.Outline.AdjustmentsHorizontal),
+                    contentDescription = null,
+                    size = 11.dp,
+                    tint = Color.White.copy(alpha = 0.88f),
+                )
+                Text(
+                    text = if (equalizerEnabled) "EQ オン" else "EQ",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = Color.White.copy(alpha = 0.88f),
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = "-${formatDurationMs(remainingMs).ifEmpty { "0:00" }}",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = Color.White.copy(alpha = 0.56f),
+            )
         }
     }
 }

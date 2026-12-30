@@ -7,6 +7,7 @@ import com.amiami.liquidmusic.data.remote.youtube.YouTubeStreamResolver
 import com.amiami.liquidmusic.domain.model.ResolvedAudioStream
 import com.amiami.liquidmusic.domain.model.Track
 import com.amiami.liquidmusic.domain.model.YouTubeClientKind
+import com.amiami.liquidmusic.domain.model.YouTubeClientPreference
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -91,6 +92,7 @@ class YouTubeRepository(
         videoId: String,
         forceRefresh: Boolean = false,
         excludedClients: Set<YouTubeClientKind> = emptySet(),
+        preferredClient: YouTubeClientPreference = YouTubeClientPreference.AUTO,
     ): ResolvedAudioStream {
         val now = clock()
         if (!forceRefresh) {
@@ -100,10 +102,11 @@ class YouTubeRepository(
             }
         }
 
-        logger?.yt("Resolving YouTube stream for $videoId (excluded=$excludedClients, forceRefresh=$forceRefresh)")
+        val orderedResolvers = orderResolversForPreference(preferredClient)
+        logger?.yt("Resolving YouTube stream for $videoId (preferred=$preferredClient, excluded=$excludedClients, forceRefresh=$forceRefresh)")
         val stageSummaries = mutableListOf<String>()
         var lastError: Throwable? = null
-        for (resolver in streamResolvers) {
+        for (resolver in orderedResolvers) {
             try {
                 val resolved = resolver.resolveAudioStream(videoId, excludedClients)
                 if (resolved != null && resolved.url.isNotBlank()) {
@@ -129,6 +132,24 @@ class YouTubeRepository(
         logger?.error("YT", "All YouTube stream resolvers failed for $videoId:", stageSummaries.joinToString(" | "))
         throw YouTubeResolutionExhaustedException(videoId, stageSummaries, lastError)
     }
+
+    private fun orderResolversForPreference(preference: YouTubeClientPreference): List<YouTubeStreamResolver> =
+        when (preference) {
+            YouTubeClientPreference.NEWPIPE -> streamResolvers.sortedByDescending {
+                it.name.contains("NewPipe", ignoreCase = true)
+            }
+            YouTubeClientPreference.PIPED_INVIDIOUS -> streamResolvers.sortedByDescending {
+                it.name.contains("Piped", ignoreCase = true)
+            }
+            YouTubeClientPreference.ANDROID_VR,
+            YouTubeClientPreference.IOS,
+            YouTubeClientPreference.TV_EMBEDDED,
+            YouTubeClientPreference.ANDROID_MUSIC,
+            -> streamResolvers.sortedByDescending {
+                it.name.contains("InnerTube", ignoreCase = true)
+            }
+            YouTubeClientPreference.AUTO -> streamResolvers
+        }
 
     fun invalidateStream(videoId: String) {
         streamCache.remove(videoId)

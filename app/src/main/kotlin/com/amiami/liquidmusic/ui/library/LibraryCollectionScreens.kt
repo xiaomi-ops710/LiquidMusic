@@ -50,10 +50,10 @@ import com.amiami.liquidmusic.ui.discovery.DiscoverySectionHeader
 import com.amiami.liquidmusic.ui.icons.Heroicons
 import com.amiami.liquidmusic.ui.icons.LiquidMusicIcons
 import com.amiami.liquidmusic.ui.navigation.LiquidMusicRoute
+import com.amiami.liquidmusic.ui.components.LiquidMusicSegments
 import dev.liquiddroid.compose.GlassSymbol
 import dev.liquiddroid.compose.LiquidButton
 import dev.liquiddroid.compose.LiquidIcon
-import dev.liquiddroid.compose.LiquidSegments
 import dev.liquiddroid.liquid.ButtonStyle
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableConfiguration
@@ -654,7 +654,7 @@ fun LibraryDownloadsScreen(
         }
 
         item(key = "dl_filter") {
-            LiquidSegments(
+            LiquidMusicSegments(
                 items = filterItems,
                 selected = filter,
                 onSelected = { filter = it },

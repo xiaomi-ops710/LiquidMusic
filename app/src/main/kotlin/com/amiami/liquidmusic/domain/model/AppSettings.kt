@@ -9,17 +9,23 @@ import kotlinx.serialization.Serializable
 data class AppSettings(
     // Profile & Navigation
     val userName: String = "",
+    val profileAvatarColorHex: String = DEFAULT_ACCENT_HEX,
     val navigationMode: NavigationMode = NavigationMode.SIDEBAR,
+    val startupTab: String = "home",
     val collapsedSections: Map<String, Boolean> = emptyMap(),
 
     // Music Sources & API keys (keys are strictly local-only and excluded from backup exports)
     val defaultSearchSource: SearchSource = SearchSource.YOUTUBE,
+    val youtubePreferredClient: YouTubeClientPreference = YouTubeClientPreference.AUTO,
+    val youtubeAutoRotateClients: Boolean = true,
     val youtubeApiKey: String = "",
     val jamendoClientId: String = "",
 
-    // Appearance (Web `ap`, `acc`)
+    // Appearance (Web `ap`, `acc` + Phase 7 display options)
     val appearance: AppearanceMode = AppearanceMode.AUTO,
     val accentHex: String = DEFAULT_ACCENT_HEX,
+    val artworkQuality: ArtworkQuality = ArtworkQuality.HIGH,
+    val artworkCornerStyle: ArtworkCornerStyle = ArtworkCornerStyle.STANDARD,
 
     // Liquid Glass (Web `rf`, `refr`, `blur`, `lg` + LiquidDroid native options)
     val glassRefractionEnabled: Boolean = true,
@@ -45,8 +51,12 @@ data class AppSettings(
     val crossfadeEnabled: Boolean = false,
     val crossfadeDurationSec: Float = 3.5f,
     val sleepTimerMode: SleepTimerMode = SleepTimerMode.Off,
+    val seekIncrementSec: Int = 10,
+    val audioQuality: AudioQuality = AudioQuality.HIGH,
+    val pauseOnBluetoothDisconnect: Boolean = true,
 
-    // AudioFX: Equalizer, Preamp, BassBoost, LoudnessEnhancer, Virtualizer & Reverb (Phase 2 / 6.5)
+    // AudioFX: Equalizer, Auto-Headroom, BassBoost, LoudnessEnhancer & Virtualizer
+    val autoHeadroomEnabled: Boolean = true,
     val equalizerEnabled: Boolean = false,
     val equalizerPreset: EqualizerPreset = EqualizerPreset.FLAT,
     val equalizerBandLevelsMb: List<Int> = emptyList(),
@@ -59,9 +69,26 @@ data class AppSettings(
     val virtualizerStrength: Int = 0,
     val spatialReverbPreset: SpatialReverbPreset = SpatialReverbPreset.NONE,
 
-    // Audio cache & GitHub Releases auto-update (Phase 2 / Phase 7)
+    // Lyrics (Phase 7)
+    val autoFetchLyrics: Boolean = true,
+    val lyricsFontSizeSp: Int = 23,
+    val lyricsAlignment: LyricsAlignment = LyricsAlignment.START,
+    val keepScreenOnLyrics: Boolean = true,
+    val lyricsAutoResumeSec: Float = 3.5f,
+    val lyricsTimingPolicy: LyricsTimingPolicy = LyricsTimingPolicy.AUTO,
+
+    // Library, Cache & Network (Phase 2 / Phase 7)
     val audioCacheMaxMb: Int = 512,
+    val wifiOnlyStreaming: Boolean = false,
+    val wifiOnlyDownload: Boolean = false,
+    val cacheArtworkOffline: Boolean = true,
+    val maxPlayHistoryCount: Int = 60,
+    val maxSearchHistoryCount: Int = 8,
+
+    // System Shortcuts & GitHub Releases auto-update (Phase 7)
+    val dynamicShortcutsEnabled: Boolean = true,
     val autoUpdateCheckEnabled: Boolean = true,
+    val updateCheckFrequency: UpdateCheckFrequency = UpdateCheckFrequency.DAILY,
     val skippedUpdateVersion: String = "",
     val lastUpdateCheckEpochMs: Long = 0L,
 ) {
@@ -85,7 +112,13 @@ data class AppSettings(
             "#30d158",
         )
 
-        val PLAYBACK_SPEEDS: List<Float> = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val PLAYBACK_SPEEDS: List<Float> = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val SEEK_INCREMENT_OPTIONS_SEC: List<Int> = listOf(5, 10, 15, 30)
+        val CACHE_LIMIT_OPTIONS_MB: List<Int> = listOf(128, 256, 512, 1024, 2048)
+        val PLAY_HISTORY_LIMIT_OPTIONS: List<Int> = listOf(30, 60, 120, 300)
+        val SEARCH_HISTORY_LIMIT_OPTIONS: List<Int> = listOf(8, 15, 30)
+        val LYRICS_FONT_SIZE_OPTIONS_SP: List<Int> = listOf(19, 23, 27, 31)
+        val LYRICS_AUTO_RESUME_OPTIONS_SEC: List<Float> = listOf(2.0f, 3.5f, 5.0f, 8.0f)
 
         val HEX_COLOR_REGEX = Regex("^#[0-9a-fA-F]{6}$")
     }

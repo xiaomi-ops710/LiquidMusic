@@ -36,6 +36,8 @@ class LiquidMusicDataSourceFactory(
     private val resolveCoordinator: YouTubeStreamResolveCoordinator,
     private val offlineFileByTrackId: (String) -> File? = { null },
     private val offlineFileByYouTubeId: (String) -> File? = { null },
+    private val isWifiOnlyStreamingEnabled: () -> Boolean = { false },
+    private val isOnUnmeteredWifi: () -> Boolean = { true },
     private val logger: DiagnosticsLogger? = null,
 ) : DataSource.Factory {
 
@@ -74,7 +76,20 @@ class LiquidMusicDataSourceFactory(
         }
 
         // 2. YouTube synthetic URI resolution (`liquidmusic://youtube/<videoId>`).
-        val videoId = TrackMediaItemMapper.extractYouTubeId(dataSpec.uri) ?: return dataSpec
+        val videoId = TrackMediaItemMapper.extractYouTubeId(dataSpec.uri)
+        if (videoId == null) {
+            val scheme = dataSpec.uri.scheme?.lowercase()
+            if ((scheme == "http" || scheme == "https") &&
+                isWifiOnlyStreamingEnabled() &&
+                !isOnUnmeteredWifi()
+            ) {
+                val cached = key != null && audioCacheManager.isRangeFullyCached(key, dataSpec.position, dataSpec.length)
+                if (!cached) {
+                    throw IOException("Wi-Fi のみストリーミング設定が有効です（モバイル通信中）")
+                }
+            }
+            return dataSpec
+        }
         val cacheKey = "${TrackMediaItemMapper.CACHE_KEY_YT_PREFIX}$videoId"
 
         val offlineYtFile = offlineFileByYouTubeId(videoId)
@@ -92,6 +107,10 @@ class LiquidMusicDataSourceFactory(
                 .setUri("${TrackMediaItemMapper.CACHE_ONLY_YT_BASE_URL}$videoId".toUri())
                 .setKey(cacheKey)
                 .build()
+        }
+
+        if (isWifiOnlyStreamingEnabled() && !isOnUnmeteredWifi()) {
+            throw IOException("Wi-Fi のみストリーミング設定が有効です（モバイル通信中）")
         }
 
         // Otherwise resolve a fresh playable stream URL on the IO dispatcher.

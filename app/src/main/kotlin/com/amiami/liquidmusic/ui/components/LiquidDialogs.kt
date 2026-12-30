@@ -1,7 +1,6 @@
 package com.amiami.liquidmusic.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,11 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -34,11 +29,14 @@ import com.amiami.liquidmusic.domain.model.Track
 import dev.liquiddroid.compose.GlassAlertButton
 import dev.liquiddroid.compose.GlassAlertRole
 import dev.liquiddroid.compose.LiquidAlert
+import dev.liquiddroid.compose.LiquidButton
 import dev.liquiddroid.compose.LiquidSheet
 import dev.liquiddroid.compose.material3.SnackbarHost
+import dev.liquiddroid.liquid.ButtonStyle
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.ui.GlasmioAlertFieldGroup
 import io.github.neoruaa.glasmio.ui.GlasmioAlertTextField
+import io.github.neoruaa.glasmio.ui.GlasmioButtonSize
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 
@@ -332,18 +330,12 @@ fun HiddenTracksSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button) { onRestore(track) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = "元に戻す",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
+                        LiquidButton(
+                            title = "元に戻す",
+                            onClick = { onRestore(track) },
+                            style = ButtonStyle.Regular,
+                            size = GlasmioButtonSize.Small,
+                        )
                     }
                 }
             }

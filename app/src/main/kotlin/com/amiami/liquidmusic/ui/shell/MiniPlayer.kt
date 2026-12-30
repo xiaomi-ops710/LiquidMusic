@@ -142,7 +142,7 @@ fun PhoneMorphingMiniPlayer(
 
     val expandedHeight = metrics.expandedHeightDp.dp
     val compactHeight = compactCircleSize
-    val expandedBottomOffset = dockHeight + 10.dp
+    val expandedBottomOffset = dockHeight + 12.dp
     val compactBottomOffset = (dockHeight - compactHeight) / 2f
 
     val track = headerState.currentTrack
@@ -171,7 +171,7 @@ fun PhoneMorphingMiniPlayer(
             },
     ) {
         LiquidPane(
-            recipe = GlassRecipe.RegularMedium,
+            recipe = GlassRecipe.RegularSmall,
             shape = CircleShape,
             alignment = Alignment.CenterStart,
             modifier = Modifier.fillMaxSize(),
@@ -669,7 +669,7 @@ fun SearchFloatingMiniPlayer(
             },
     ) {
         LiquidPane(
-            recipe = GlassRecipe.RegularMedium,
+            recipe = GlassRecipe.RegularSmall,
             shape = CircleShape,
             alignment = Alignment.CenterStart,
             modifier = Modifier.fillMaxSize(),

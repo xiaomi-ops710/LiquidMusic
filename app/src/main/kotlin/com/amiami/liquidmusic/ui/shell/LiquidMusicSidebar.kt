@@ -38,8 +38,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.amiami.liquidmusic.domain.model.PinItem
 import com.amiami.liquidmusic.domain.model.Playlist
+import com.amiami.liquidmusic.ui.icons.Heroicons
 import com.amiami.liquidmusic.ui.icons.LiquidMusicIcons
 import com.amiami.liquidmusic.ui.navigation.LiquidMusicRoute
+import com.amiami.liquidmusic.ui.theme.parseAccentColor
 import dev.liquiddroid.compose.GlassSymbol
 import dev.liquiddroid.compose.LiquidIcon
 import dev.liquiddroid.compose.LiquidIconButton
@@ -80,6 +82,7 @@ private val LibrarySidebarItems = listOf(
 fun LiquidMusicSidebar(
     currentRoute: LiquidMusicRoute,
     userName: String,
+    profileAvatarColorHex: String,
     collapsedSections: Map<String, Boolean>,
     pins: List<PinItem>,
     playlists: List<Playlist>,
@@ -87,7 +90,8 @@ fun LiquidMusicSidebar(
     onToggleSection: (String, Boolean) -> Unit,
     onRemovePin: (String) -> Unit,
     onSwitchToTabs: () -> Unit,
-    onOpenQuickSettings: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalGlassColors.current
@@ -271,7 +275,9 @@ fun LiquidMusicSidebar(
             }
         }
 
-        // Footer profile + quick appearance/glass settings trigger
+        // Footer profile + full settings trigger
+        val avatarColor = parseAccentColor(profileAvatarColorHex)
+        val displayName = userName.ifBlank { "あなた" }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -283,7 +289,7 @@ fun LiquidMusicSidebar(
                 modifier = Modifier
                     .weight(1f)
                     .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onOpenQuickSettings)
+                    .clickable(role = Role.Button, onClick = onOpenProfile)
                     .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -292,18 +298,26 @@ fun LiquidMusicSidebar(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(colors.content.copy(alpha = 0.12f)),
+                        .background(avatarColor),
                     contentAlignment = Alignment.Center,
                 ) {
-                    LiquidIcon(
-                        symbol = GlassSymbol.Vector(LiquidMusicIcons.Person),
-                        contentDescription = null,
-                        size = 16.dp,
-                        tint = colors.content,
-                    )
+                    if (userName.isBlank()) {
+                        LiquidIcon(
+                            symbol = GlassSymbol.Vector(Heroicons.Solid.User),
+                            contentDescription = null,
+                            size = 15.dp,
+                            tint = Color.White,
+                        )
+                    } else {
+                        Text(
+                            text = displayName.first().uppercaseChar().toString(),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                        )
+                    }
                 }
                 Text(
-                    text = userName.ifBlank { "あなた" },
+                    text = displayName,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = colors.content,
                     maxLines = 1,
@@ -314,12 +328,12 @@ fun LiquidMusicSidebar(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onOpenQuickSettings),
+                    .clickable(role = Role.Button, onClick = onOpenSettings),
                 contentAlignment = Alignment.Center,
             ) {
                 LiquidIcon(
-                    symbol = GlassSymbol.Vector(LiquidMusicIcons.Sliders),
-                    contentDescription = "外観・Glass 設定",
+                    symbol = GlassSymbol.Vector(Heroicons.Solid.Cog6Tooth),
+                    contentDescription = "設定",
                     size = 19.dp,
                     tint = colors.secondaryContent,
                 )

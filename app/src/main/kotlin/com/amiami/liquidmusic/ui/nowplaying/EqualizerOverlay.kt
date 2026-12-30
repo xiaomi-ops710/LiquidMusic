@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,7 +65,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.amiami.liquidmusic.domain.model.EqualizerPreset
-import com.amiami.liquidmusic.domain.model.SpatialReverbPreset
 import com.amiami.liquidmusic.playback.audiofx.AudioEffectController
 import com.amiami.liquidmusic.playback.audiofx.AudioEffectState
 import com.amiami.liquidmusic.playback.audiofx.EqualizerBandInfo
@@ -73,16 +73,21 @@ import com.amiami.liquidmusic.ui.icons.Heroicons
 import dev.liquiddroid.compose.GlassRecipe
 import dev.liquiddroid.compose.GlassSymbol
 import dev.liquiddroid.compose.LiquidIcon
+import dev.liquiddroid.compose.LiquidIconButton
 import dev.liquiddroid.compose.LiquidPane
 import dev.liquiddroid.compose.LiquidSwitch
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.LocalControlLensBackdrop
+import io.github.neoruaa.glasmio.glass.LocalControlLensHostBackdrop
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.ui.GlasmioGroupedList
 import io.github.neoruaa.glasmio.ui.GlasmioListRow
 import io.github.neoruaa.glasmio.ui.GlasmioScrollableTabRow
 import io.github.neoruaa.glasmio.ui.GlasmioSlider
 import io.github.neoruaa.glasmio.ui.GlasmioSliderStyle
+import com.amiami.liquidmusic.ui.components.rememberOpaqueControlLensBackdrop
 import io.github.neoruaa.glasmio.ui.GlasmioSliderTrackConfiguration
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -102,11 +107,8 @@ internal object EqualizerLayoutPolicy {
 private val PRESET_LABELS: List<Pair<EqualizerPreset, String>> =
     EqualizerPreset.entries.map { it to it.labelJa }
 
-private val REVERB_LABELS: List<Pair<SpatialReverbPreset, String>> =
-    SpatialReverbPreset.entries.map { it to it.labelJa }
-
 private val PREVIEW_BANDS: List<EqualizerBandInfo> =
-    EqualizerPresetCalculator.TEN_BAND_FREQUENCIES_HZ.mapIndexed { idx, hz ->
+    EqualizerPresetCalculator.DEFAULT_BAND_FREQUENCIES_HZ.mapIndexed { idx, hz ->
         EqualizerBandInfo(
             index = idx,
             centerFreqHz = hz,
@@ -122,12 +124,11 @@ private val CENTER_ZERO_TRACK_CONFIG = GlasmioSliderTrackConfiguration(
 )
 
 /**
- * In-window Liquid Glass Equalizer, Preamp, BassBoost, LoudnessEnhancer, Virtualizer, and
- * Spatial Reverb overlay (Phase 6.5):
- * - 100% natural Japanese labels with clear イコライザー オン/オフ toggle.
- * - Every slider uses LiquidDroid's Liquid Glass `GlasmioSlider` (`GlasmioSliderStyle.Default`).
- * - Pull-down-to-dismiss gesture is attached exclusively to the grabber + header bar so vertical
- *   scrolling through the 10 EQ bands and enhancement controls never conflicts.
+ * In-window Liquid Glass Equalizer, Auto-Headroom (clipping prevention), BassBoost,
+ * LoudnessEnhancer, and Virtualizer overlay:
+ * - Clean 5-band architecture (no disabled Preamp / Spatial Reverb sliders).
+ * - LoudnessEnhancer capped at safe `+6.0 dB` (`600 mB`) with live Auto-Headroom readout.
+ * - Pull-down-to-dismiss gesture is attached exclusively to the grabber + header bar.
  */
 @Composable
 fun EqualizerOverlay(
@@ -136,10 +137,10 @@ fun EqualizerOverlay(
     audioEffectStateFlow: StateFlow<AudioEffectState>,
     reduceMotion: Boolean,
     onDismiss: () -> Unit,
+    onSetAutoHeadroomEnabled: (Boolean) -> Unit,
     onSetEqualizerEnabled: (Boolean) -> Unit,
     onSelectPreset: (EqualizerPreset) -> Unit,
     onSetBandLevel: (bandIndex: Int, levelMb: Int) -> Unit,
-    onSetPreampGain: (Int) -> Unit,
     onResetEqualizer: () -> Unit,
     onSetBassBoostEnabled: (Boolean) -> Unit,
     onSetBassBoostStrength: (Int) -> Unit,
@@ -147,7 +148,7 @@ fun EqualizerOverlay(
     onSetLoudnessGain: (Int) -> Unit,
     onSetVirtualizerEnabled: (Boolean) -> Unit,
     onSetVirtualizerStrength: (Int) -> Unit,
-    onSetSpatialReverbPreset: (SpatialReverbPreset) -> Unit,
+    onCommitEffects: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -181,8 +182,11 @@ fun EqualizerOverlay(
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
     val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     val shownBands = state.bands.ifEmpty { PREVIEW_BANDS }
-    val hardwareReady = state.equalizerSupported && state.bands.isNotEmpty()
+    val controlsReady = state.equalizerSupported && state.bands.isNotEmpty()
     val isEqActive = state.equalizerEnabled
+    val sliderLensBackdrop = rememberOpaqueControlLensBackdrop(
+        if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA),
+    )
 
     BoxWithConstraints(
         modifier = modifier
@@ -227,6 +231,14 @@ fun EqualizerOverlay(
                     alignment = Alignment.TopStart,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    // Provide opaque full-clip-bounds control-lens color backdrop so nested
+                    // LiquidSwitch, GlasmioSlider, and LiquidIconButton keep authentic Liquid Glass
+                    // press/drag lens deformation with zero double-sampling or Light-mode distortion.
+                    CompositionLocalProvider(
+                        LocalGlassBackdrop provides sliderLensBackdrop,
+                        LocalControlLensHostBackdrop provides sliderLensBackdrop,
+                        LocalControlLensBackdrop provides sliderLensBackdrop,
+                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -335,11 +347,7 @@ fun EqualizerOverlay(
                                 }
                             }
 
-                            val engineBadge = when {
-                                !hardwareReady -> "再生開始後にハードウェア EQ へ反映されます"
-                                state.isExtendedBandEngine -> "10バンド高音質エンジン有効"
-                                else -> "5バンド標準 EQ"
-                            }
+                            val engineBadge = "内蔵 5 バンド PCM DSP で動作します（滑らかな切替・音割れ防止対応）"
                             Text(
                                 text = engineBadge,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
@@ -355,32 +363,42 @@ fun EqualizerOverlay(
                                 .padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            // Presets row + Reset
-                            Row(
+                            // Presets header + Reset separated above full-width scrollable tab row (zero overlap)
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "プリセット",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.secondaryContent,
+                                    )
+                                    Text(
+                                        text = "リセット",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = accent,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(role = Role.Button) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                                onResetEqualizer()
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
                                 GlasmioScrollableTabRow(
                                     items = PRESET_LABELS,
                                     selected = state.preset,
                                     onSelected = onSelectPreset,
                                     contentPadding = PaddingValues(horizontal = 0.dp),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = "リセット",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = accent,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable(role = Role.Button) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                            onResetEqualizer()
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
 
@@ -401,27 +419,34 @@ fun EqualizerOverlay(
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                             )
 
-                            // Preamp / Input gain (DynamicsProcessing)
-                            if (state.preampSupported || !hardwareReady) {
+                            // Auto-Headroom (clipping prevention) toggle & concise live attenuation readout
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val headroomStatusText = when {
+                                    !state.autoHeadroomEnabled -> "オフ"
+                                    state.headroomAttenuationDb <= -0.05f ->
+                                        String.format("%.1f dB", state.headroomAttenuationDb)
+                                    else -> "0.0 dB"
+                                }
                                 GlasmioGroupedList {
                                     GlasmioListRow(
-                                        title = "プリアンプ（入力ゲイン）",
-                                        detail = String.format("%+.1f dB", state.preampMb / 100.0),
+                                        title = "自動ヘッドルーム",
+                                        detail = headroomStatusText,
                                         showTopSeparator = false,
                                         showDisclosure = false,
-                                    )
-                                    EqBipolarGlasmioSliderBox(
-                                        valueMb = state.preampMb,
-                                        valueRange = AudioEffectController.MIN_PREAMP_MB.toFloat()..AudioEffectController.MAX_PREAMP_MB.toFloat(),
-                                        enabled = hardwareReady && state.preampSupported,
-                                        active = isEqActive,
-                                        backdrop = backdrop,
-                                        accent = accent,
-                                        inactiveTrackColor = colors.content.copy(alpha = 0.16f),
-                                        inactiveTintColor = colors.secondaryContent,
-                                        onValueChangeMb = onSetPreampGain,
+                                        trailing = {
+                                            LiquidSwitch(
+                                                checked = state.autoHeadroomEnabled,
+                                                onCheckedChange = onSetAutoHeadroomEnabled,
+                                            )
+                                        },
                                     )
                                 }
+                                Text(
+                                    text = "音割れ防止：EQ・低音・音圧を大きく上げた際のデジタルクリップ（音割れ）を自動で抑えます。",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                                    color = colors.secondaryContent,
+                                    modifier = Modifier.padding(horizontal = 6.dp),
+                                )
                             }
 
                             // Horizontal Liquid Glass GlasmioSlider rows per frequency band
@@ -431,12 +456,13 @@ fun EqualizerOverlay(
                                         band = band,
                                         minMb = state.minBandLevelMb,
                                         maxMb = state.maxBandLevelMb,
-                                        enabled = hardwareReady,
+                                        enabled = controlsReady,
                                         active = isEqActive,
                                         showTopSeparator = idx > 0,
-                                        backdrop = backdrop,
+                                        backdrop = sliderLensBackdrop,
                                         accent = accent,
                                         onLevelChange = { nextMb -> onSetBandLevel(band.index, nextMb) },
+                                        onCommit = onCommitEffects,
                                     )
                                 }
                             }
@@ -460,15 +486,16 @@ fun EqualizerOverlay(
                                     maxValue = AudioEffectController.MAX_BASS_STRENGTH,
                                     enabled = state.bassBoostSupported || state.bassBoostEnabled,
                                     active = state.bassBoostEnabled,
-                                    backdrop = backdrop,
+                                    backdrop = sliderLensBackdrop,
                                     accent = accent,
                                     inactiveTrackColor = colors.content.copy(alpha = 0.16f),
                                     inactiveTintColor = colors.secondaryContent,
                                     onValueChange = onSetBassBoostStrength,
+                                    onCommit = onCommitEffects,
                                 )
 
                                 GlasmioListRow(
-                                    title = "音圧ブースト（ラウドネス）",
+                                    title = "音圧ブースト",
                                     detail = if (state.loudnessEnabled) {
                                         String.format("+%.1f dB", state.loudnessTargetGainMb / 100.0)
                                     } else {
@@ -488,14 +515,21 @@ fun EqualizerOverlay(
                                     maxValue = AudioEffectController.MAX_LOUDNESS_GAIN_MB,
                                     enabled = state.loudnessSupported || state.loudnessEnabled,
                                     active = state.loudnessEnabled,
-                                    backdrop = backdrop,
+                                    backdrop = sliderLensBackdrop,
                                     accent = accent,
                                     inactiveTrackColor = colors.content.copy(alpha = 0.16f),
                                     inactiveTintColor = colors.secondaryContent,
                                     onValueChange = onSetLoudnessGain,
+                                    onCommit = onCommitEffects,
+                                )
+                                Text(
+                                    text = "安全上限 +6.0 dB（自動ヘッドルーム補正と連動）",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                    color = colors.secondaryContent,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                                 )
 
-                                val virtUnsupported = hardwareReady && !state.virtualizerSupported
+                                val virtUnsupported = !state.virtualizerSupported
                                 GlasmioListRow(
                                     title = "バーチャライザー（立体音響）",
                                     detail = when {
@@ -516,54 +550,20 @@ fun EqualizerOverlay(
                                 EqUnipolarGlasmioSliderBox(
                                     value = state.virtualizerStrength,
                                     maxValue = AudioEffectController.MAX_VIRTUALIZER_STRENGTH,
-                                    enabled = (state.virtualizerSupported || !hardwareReady) && !virtUnsupported,
+                                    enabled = state.virtualizerSupported,
                                     active = state.virtualizerEnabled,
-                                    backdrop = backdrop,
+                                    backdrop = sliderLensBackdrop,
                                     accent = accent,
                                     inactiveTrackColor = colors.content.copy(alpha = 0.16f),
                                     inactiveTintColor = colors.secondaryContent,
                                     onValueChange = onSetVirtualizerStrength,
-                                )
-                            }
-
-                            // Spatial Reverb preset selector
-                            val reverbUnsupported = hardwareReady && !state.reverbSupported
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "空間リバーブ",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = colors.content,
-                                    )
-                                    Text(
-                                        text = if (reverbUnsupported) "非対応端末" else state.reverbPreset.labelJa,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.secondaryContent,
-                                    )
-                                }
-                                GlasmioScrollableTabRow(
-                                    items = REVERB_LABELS,
-                                    selected = state.reverbPreset,
-                                    onSelected = { preset ->
-                                        if (!reverbUnsupported) {
-                                            onSetSpatialReverbPreset(preset)
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 0.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .graphicsLayer { alpha = if (reverbUnsupported) 0.45f else 1f },
+                                    onCommit = onCommitEffects,
                                 )
                             }
 
                             Spacer(Modifier.height(4.dp))
                         }
+                    }
                     }
                 }
             }
@@ -582,6 +582,7 @@ private fun EqBandGlasmioSliderRow(
     backdrop: Backdrop,
     accent: Color,
     onLevelChange: (Int) -> Unit,
+    onCommit: () -> Unit,
 ) {
     val colors = LocalGlassColors.current
     var dragging by remember(band.index) { mutableStateOf(false) }
@@ -634,6 +635,7 @@ private fun EqBandGlasmioSliderRow(
                         onLevelChange(stepped)
                     }
                 },
+                onValueChangeFinished = onCommit,
                 onDragStateChange = { isDragging ->
                     dragging = isDragging
                     if (isDragging) {
@@ -665,54 +667,6 @@ private fun EqBandGlasmioSliderRow(
 }
 
 @Composable
-private fun EqBipolarGlasmioSliderBox(
-    valueMb: Int,
-    valueRange: ClosedFloatingPointRange<Float>,
-    enabled: Boolean,
-    active: Boolean,
-    backdrop: Backdrop,
-    accent: Color,
-    inactiveTrackColor: Color,
-    inactiveTintColor: Color,
-    onValueChangeMb: (Int) -> Unit,
-) {
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableFloatStateOf(valueMb.toFloat()) }
-    LaunchedEffect(valueMb, dragging) {
-        if (!dragging) dragValue = valueMb.toFloat()
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-        GlasmioSlider(
-            value = (if (dragging) dragValue else valueMb.toFloat()).coerceIn(valueRange),
-            onValueChange = { next ->
-                dragValue = next
-                val stepped = ((next / 50f).roundToInt() * 50)
-                    .coerceIn(valueRange.start.roundToInt(), valueRange.endInclusive.roundToInt())
-                if (stepped != valueMb) {
-                    onValueChangeMb(stepped)
-                }
-            },
-            onDragStateChange = { isDragging ->
-                dragging = isDragging
-                if (isDragging) dragValue = valueMb.toFloat()
-            },
-            valueRange = valueRange,
-            enabled = enabled,
-            backdrop = backdrop,
-            trackConfiguration = CENTER_ZERO_TRACK_CONFIG,
-            sliderStyle = GlasmioSliderStyle.Default,
-            minimumTrackTintColor = if (active && enabled) accent else inactiveTintColor,
-            maximumTrackTintColor = inactiveTrackColor,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
-@Composable
 private fun EqUnipolarGlasmioSliderBox(
     value: Int,
     maxValue: Int,
@@ -723,6 +677,7 @@ private fun EqUnipolarGlasmioSliderBox(
     inactiveTrackColor: Color,
     inactiveTintColor: Color,
     onValueChange: (Int) -> Unit,
+    onCommit: () -> Unit,
 ) {
     val safeMax = maxValue.coerceAtLeast(1).toFloat()
     var dragging by remember { mutableStateOf(false) }
@@ -741,6 +696,7 @@ private fun EqUnipolarGlasmioSliderBox(
                 dragFraction = next
                 onValueChange((next * safeMax).roundToInt().coerceIn(0, maxValue))
             },
+            onValueChangeFinished = onCommit,
             onDragStateChange = { isDragging ->
                 dragging = isDragging
                 if (isDragging) dragFraction = (value.toFloat() / safeMax).coerceIn(0f, 1f)
@@ -759,21 +715,17 @@ private fun EqUnipolarGlasmioSliderBox(
 private fun EqCloseButton(onClick: () -> Unit) {
     val colors = LocalGlassColors.current
     val haptics = LocalHapticFeedback.current
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(colors.secondaryContent.copy(alpha = 0.16f))
-            .clickable(role = Role.Button, onClickLabel = "閉じる") {
-                haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                onClick()
-            },
-        contentAlignment = Alignment.Center,
+    LiquidIconButton(
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+            onClick()
+        },
+        size = 36.dp,
     ) {
         LiquidIcon(
             symbol = GlassSymbol.Vector(Heroicons.Outline.XMark),
             contentDescription = "閉じる",
-            size = 15.dp,
+            size = 16.dp,
             tint = colors.content,
         )
     }

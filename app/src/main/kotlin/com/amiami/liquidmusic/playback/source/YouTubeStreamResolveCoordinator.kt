@@ -1,9 +1,12 @@
 package com.amiami.liquidmusic.playback.source
 
 import com.amiami.liquidmusic.data.diagnostics.DiagnosticsLogger
+import com.amiami.liquidmusic.data.local.datastore.SettingsDataStore
+import com.amiami.liquidmusic.data.remote.youtube.InnerTubeClient
 import com.amiami.liquidmusic.data.repository.YouTubeRepository
 import com.amiami.liquidmusic.domain.model.ResolvedAudioStream
 import com.amiami.liquidmusic.domain.model.YouTubeClientKind
+import com.amiami.liquidmusic.domain.model.YouTubeClientPreference
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -14,21 +17,34 @@ class YouTubeStreamResolveCoordinator(
     private val youTubeRepository: YouTubeRepository,
     private val logger: DiagnosticsLogger? = null,
     private val maxRetriesPerVideo: Int = YouTubeClientKind.entries.size,
+    private val settingsDataStore: SettingsDataStore? = null,
+    private val innerTubeClient: InnerTubeClient? = null,
 ) {
     private val excludedByVideo = ConcurrentHashMap<String, MutableSet<YouTubeClientKind>>()
     private val lastResolvedClientByVideo = ConcurrentHashMap<String, YouTubeClientKind>()
     private val retryCountByVideo = ConcurrentHashMap<String, Int>()
+
+    @Volatile
+    private var autoRotateClients: Boolean = true
 
     suspend fun resolveForPlayback(
         videoId: String,
         forceRefresh: Boolean = false,
     ): ResolvedAudioStream {
         lastResolvedClientByVideo.remove(videoId)
+        val settings = settingsDataStore?.getSettings()
+        val preferred = settings?.youtubePreferredClient ?: YouTubeClientPreference.AUTO
+        autoRotateClients = settings?.youtubeAutoRotateClients ?: true
+        if (settings != null) {
+            innerTubeClient?.preferredClient = preferred
+            innerTubeClient?.audioQuality = settings.audioQuality
+        }
         val excludedSnapshot = getExcludedClients(videoId)
         val resolved = youTubeRepository.resolveStream(
             videoId = videoId,
             forceRefresh = forceRefresh || excludedSnapshot.isNotEmpty(),
             excludedClients = excludedSnapshot,
+            preferredClient = preferred,
         )
         lastResolvedClientByVideo[videoId] = resolved.client
         logger?.yt("Playback resolve ok for $videoId via ${resolved.client}")
@@ -43,7 +59,10 @@ class YouTubeStreamResolveCoordinator(
         videoId: String,
         isRetryableError: Boolean,
     ): Boolean {
-        if (!isRetryableError) {
+        if (!isRetryableError || !autoRotateClients) {
+            if (!autoRotateClients) {
+                logger?.warn("YouTube auto-rotation disabled by user setting; aborting retry for $videoId")
+            }
             return false
         }
 

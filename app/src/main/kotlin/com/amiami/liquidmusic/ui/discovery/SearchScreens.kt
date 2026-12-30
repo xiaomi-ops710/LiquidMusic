@@ -50,9 +50,9 @@ import com.amiami.liquidmusic.ui.components.TrackArtwork
 import com.amiami.liquidmusic.ui.components.TrackRow
 import com.amiami.liquidmusic.ui.icons.LiquidMusicIcons
 import com.amiami.liquidmusic.ui.navigation.LiquidMusicRoute
+import com.amiami.liquidmusic.ui.components.LiquidMusicSegments
 import dev.liquiddroid.compose.GlassSymbol
 import dev.liquiddroid.compose.LiquidIcon
-import dev.liquiddroid.compose.LiquidSegments
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableAction
 import io.github.neoruaa.glasmio.scaffold.GlasmioContentUnavailableConfiguration
@@ -97,7 +97,7 @@ private fun SearchScopeControls(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        LiquidSegments(
+        LiquidMusicSegments(
             items = scopeItems,
             selected = isOnline,
             onSelected = { online ->

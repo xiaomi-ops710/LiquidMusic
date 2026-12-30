@@ -20,16 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
@@ -52,10 +50,17 @@ import io.github.neoruaa.glasmio.ui.GlasmioListSwipeActions
 import io.github.neoruaa.glasmio.ui.GlasmioSwipeActionsConfiguration
 import kotlin.math.roundToInt
 
+private class RowCoordinatesRef {
+    var coordinates: LayoutCoordinates? = null
+    fun boundsOrNull(): Rect? = coordinates?.takeIf { it.isAttached }?.boundsInWindow()
+}
+
 /**
  * High-performance plain-Compose track row with LiquidDroid swipe actions
  * (leading = Play Next, trailing = Favorite/Unfavorite), long-press menu, inline EQ / buffering
  * indicator, and download / hidden state badges.
+ * Uses plain [RowCoordinatesRef] holders so scrolling never mutates Snapshot state or computes
+ * `boundsInWindow()` per frame.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -77,8 +82,8 @@ fun TrackRow(
     downloadProgress: DownloadProgress? = null,
 ) {
     val colors = LocalGlassColors.current
-    var rowBounds by remember { mutableStateOf<Rect?>(null) }
-    var moreBounds by remember { mutableStateOf<Rect?>(null) }
+    val rowCoords = remember { RowCoordinatesRef() }
+    val moreCoords = remember { RowCoordinatesRef() }
 
     val leadingConfig = remember(onPlayNext) {
         GlasmioSwipeActionsConfiguration(
@@ -127,11 +132,11 @@ fun TrackRow(
                     .fillMaxWidth()
                     .heightIn(min = 60.dp)
                     .alpha(if (isDisliked) 0.55f else 1f)
-                    .onGloballyPositioned { rowBounds = it.boundsInWindow() }
+                    .onGloballyPositioned { rowCoords.coordinates = it }
                     .combinedClickable(
                         role = Role.Button,
                         onClick = onClick,
-                        onLongClick = { rowBounds?.let(onOpenMenu) },
+                        onLongClick = { rowCoords.boundsOrNull()?.let(onOpenMenu) },
                     )
                     .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -285,9 +290,9 @@ fun TrackRow(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .onGloballyPositioned { moreBounds = it.boundsInWindow() }
+                        .onGloballyPositioned { moreCoords.coordinates = it }
                         .clickable(role = Role.Button) {
-                            (moreBounds ?: rowBounds)?.let(onOpenMenu)
+                            (moreCoords.boundsOrNull() ?: rowCoords.boundsOrNull())?.let(onOpenMenu)
                         },
                     contentAlignment = Alignment.Center,
                 ) {

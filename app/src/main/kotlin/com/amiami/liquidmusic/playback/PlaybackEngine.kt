@@ -9,8 +9,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioOffloadSupport
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.amiami.liquidmusic.data.diagnostics.DiagnosticsLogger
 import com.amiami.liquidmusic.data.download.OfflineDownloadManager
@@ -47,7 +52,8 @@ import kotlinx.coroutines.withContext
  * - Automatic YouTube client rotation on HTTP 403 / expired URL / network errors
  * - Resume queue/position persistence & restoration
  * - Sleep timer countdown with 3-second fade-out & End-of-Track stop
- * - `AudioEffectController` session attachment
+ * - Synchronous pure-Kotlin `LiquidMusicDspAudioProcessor` wired into `DefaultAudioSink`
+ *   (AudioOffload strictly disabled so DSP runs sample-accurately on all streams)
  */
 @OptIn(UnstableApi::class)
 class PlaybackEngine(
@@ -66,21 +72,37 @@ class PlaybackEngine(
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val queueTracks: MutableList<Track> = mutableListOf()
+    private val volumeMixer = PlaybackVolumeMixer()
     private var tickerJob: Job? = null
     private var autoplayJob: Job? = null
     private var lastResumeSaveMs: Long = 0L
-    private var sleepFadeMultiplier: Float = 1.0f
-    private var effectDuckMultiplier: Float = 1.0f
     private var crossfadeEnabled: Boolean = false
     private var crossfadeDurationSec: Float = 3.5f
     private var autoplayEnabled: Boolean = false
     private var rememberPlayback: Boolean = true
+    private var seekIncrementSec: Int = 10
+    private var maxPlayHistoryCount: Int = LibraryRepository.MAX_HISTORY_ENTRIES
     private var lastRecordedTrackId: String? = null
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
-    val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+    private val renderersFactory = object : DefaultRenderersFactory(context.applicationContext) {
+        override fun buildAudioSink(
+            context: Context,
+            enableFloatOutput: Boolean,
+            enableAudioOutputPlaybackParameters: Boolean,
+        ): AudioSink = DefaultAudioSink.Builder(context)
+            // Keep enableFloatOutput = false so Media3 1.11.2 DefaultAudioSink.configure() always
+            // includes our custom audioProcessorChain (ToInt16 -> LiquidMusicDsp -> Sonic).
+            .setEnableFloatOutput(false)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+            .setAudioProcessors(arrayOf(audioEffectController.dspAudioProcessor))
+            .setAudioOffloadSupportProvider { _, _ -> AudioOffloadSupport.DEFAULT_UNSUPPORTED }
+            .build()
+    }
+
+    val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext, renderersFactory)
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(dataSourceFactory)
                 .setLoadErrorHandlingPolicy(YouTubeAwareLoadErrorHandlingPolicy()),
@@ -99,7 +121,7 @@ class PlaybackEngine(
     private val sleepTimerController = SleepTimerController(
         scope = mainScope,
         onFadeVolume = { factor ->
-            sleepFadeMultiplier = factor
+            volumeMixer.setSleepFadeMultiplier(factor)
             applyEffectiveVolume()
         },
         onTimerFinished = {
@@ -110,10 +132,6 @@ class PlaybackEngine(
     )
 
     private val playerListener = object : Player.Listener {
-        override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            audioEffectController.attachToAudioSession(audioSessionId)
-        }
-
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val isAutoAdvance = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
             if (isAutoAdvance && sleepTimerController.onTrackEnded()) {
@@ -125,8 +143,9 @@ class PlaybackEngine(
             current?.youtubeId?.let { resolveCoordinator.reset(it) }
             if (current != null && current.id != lastRecordedTrackId) {
                 lastRecordedTrackId = current.id
+                val maxHist = maxPlayHistoryCount
                 ioScope.launch {
-                    runCatching { libraryRepository.recordPlay(current) }
+                    runCatching { libraryRepository.recordPlay(current, maxHistory = maxHist) }
                         .onFailure { logger?.warn("recordPlay failed for ${current.id}", it) }
                 }
             }
@@ -212,14 +231,15 @@ class PlaybackEngine(
     }
 
     init {
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(
+                TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                    .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
+                    .build(),
+            )
+            .build()
         player.addListener(playerListener)
-        audioEffectController.setVolumeDuckCallback { multiplier ->
-            mainScope.launch {
-                effectDuckMultiplier = multiplier.coerceIn(0f, 1f)
-                applyEffectiveVolume()
-            }
-        }
-        audioEffectController.attachToAudioSession(player.audioSessionId)
 
         mainScope.launch {
             settingsDataStore.settingsFlow.collect { settings ->
@@ -227,6 +247,9 @@ class PlaybackEngine(
                 rememberPlayback = settings.rememberPlayback
                 crossfadeEnabled = settings.crossfadeEnabled
                 crossfadeDurationSec = settings.crossfadeDurationSec
+                seekIncrementSec = settings.seekIncrementSec
+                maxPlayHistoryCount = settings.maxPlayHistoryCount
+                player.setHandleAudioBecomingNoisy(settings.pauseOnBluetoothDisconnect)
                 val targetSpeed = settings.playbackSpeed.coerceIn(0.5f, 2.5f)
                 if (player.playbackParameters.speed != targetSpeed) {
                     player.playbackParameters = PlaybackParameters(targetSpeed, 1.0f)
@@ -311,6 +334,20 @@ class PlaybackEngine(
         player.seekTo(clamped)
         syncStateFromPlayer()
     }
+
+    fun seekBy(deltaMs: Long) {
+        if (player.mediaItemCount == 0) return
+        val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+        val target = (player.currentPosition + deltaMs).let { raw ->
+            if (duration != null) raw.coerceIn(0L, duration) else raw.coerceAtLeast(0L)
+        }
+        player.seekTo(target)
+        syncStateFromPlayer()
+    }
+
+    fun seekForwardByConfiguredIncrement() = seekBy(seekIncrementSec * 1000L)
+
+    fun seekBackwardByConfiguredIncrement() = seekBy(-seekIncrementSec * 1000L)
 
     fun skipNext() {
         if (player.hasNextMediaItem()) {
@@ -502,8 +539,6 @@ class PlaybackEngine(
         sleepTimerController.release()
         player.removeListener(playerListener)
         player.release()
-        audioEffectController.setVolumeDuckCallback(null)
-        audioEffectController.release()
         mainScope.cancel()
         ioScope.cancel()
     }
@@ -528,6 +563,13 @@ class PlaybackEngine(
         tickerJob = null
     }
 
+    /**
+     * Combines independent playback envelope stages without overwriting another's multiplier:
+     * `effective = baseVolume * crossfade * sleepFade`.
+     *
+     * Auto-headroom, loudness, EQ, bass boost, stereo widening, and soft limiting execute
+     * synchronously sample-by-sample inside `LiquidMusicDspAudioProcessor`.
+     */
     private fun applyEffectiveVolume() {
         val xfMultiplier = CrossfadeEnvelope.computeVolumeMultiplier(
             positionMs = player.currentPosition,
@@ -535,7 +577,8 @@ class PlaybackEngine(
             crossfadeEnabled = crossfadeEnabled,
             crossfadeDurationSec = crossfadeDurationSec,
         )
-        player.volume = (xfMultiplier * sleepFadeMultiplier * effectDuckMultiplier).coerceIn(0f, 1f)
+        volumeMixer.setCrossfadeMultiplier(xfMultiplier)
+        player.volume = volumeMixer.effectiveVolume()
     }
 
     private fun triggerAutoplay(seedTrack: Track) {

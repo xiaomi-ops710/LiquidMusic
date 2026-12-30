@@ -172,6 +172,11 @@ class BackupManager(
 
             if (includeAndroidExtensions) {
                 putJsonObject("android") {
+                    put("profileAvatarColorHex", settings.profileAvatarColorHex)
+                    put("navigationMode", settings.navigationMode.wireValue)
+                    put("startupTab", settings.startupTab)
+                    put("artworkQuality", settings.artworkQuality.wireValue)
+                    put("artworkCornerStyle", settings.artworkCornerStyle.wireValue)
                     put("glassRefractionEnabled", settings.glassRefractionEnabled)
                     put("reducedTransparency", settings.reducedTransparency)
                     put("adaptiveColor", settings.adaptiveColor)
@@ -180,6 +185,11 @@ class BackupManager(
                     put("strongHaptics", settings.strongHaptics)
                     put("playbackSpeed", settings.playbackSpeed.toDouble())
                     put("crossfadeEnabled", settings.crossfadeEnabled)
+                    put("crossfadeDurationSec", settings.crossfadeDurationSec.toDouble())
+                    put("seekIncrementSec", settings.seekIncrementSec)
+                    put("audioQuality", settings.audioQuality.wireValue)
+                    put("pauseOnBluetoothDisconnect", settings.pauseOnBluetoothDisconnect)
+                    put("autoHeadroomEnabled", settings.autoHeadroomEnabled)
                     put("equalizerEnabled", settings.equalizerEnabled)
                     put("equalizerPreset", settings.equalizerPreset.wireValue)
                     putJsonArray("equalizerBandLevelsMb") {
@@ -189,6 +199,26 @@ class BackupManager(
                     put("bassBoostStrength", settings.bassBoostStrength)
                     put("loudnessEnhancerEnabled", settings.loudnessEnhancerEnabled)
                     put("loudnessTargetGainMb", settings.loudnessTargetGainMb)
+                    put("virtualizerEnabled", settings.virtualizerEnabled)
+                    put("virtualizerStrength", settings.virtualizerStrength)
+                    put("autoFetchLyrics", settings.autoFetchLyrics)
+                    put("lyricsFontSizeSp", settings.lyricsFontSizeSp)
+                    put("lyricsAlignment", settings.lyricsAlignment.wireValue)
+                    put("keepScreenOnLyrics", settings.keepScreenOnLyrics)
+                    put("lyricsAutoResumeSec", settings.lyricsAutoResumeSec.toDouble())
+                    put("lyricsTimingPolicy", settings.lyricsTimingPolicy.wireValue)
+                    put("audioCacheMaxMb", settings.audioCacheMaxMb)
+                    put("wifiOnlyStreaming", settings.wifiOnlyStreaming)
+                    put("wifiOnlyDownload", settings.wifiOnlyDownload)
+                    put("cacheArtworkOffline", settings.cacheArtworkOffline)
+                    put("maxPlayHistoryCount", settings.maxPlayHistoryCount)
+                    put("maxSearchHistoryCount", settings.maxSearchHistoryCount)
+                    put("defaultSearchSource", settings.defaultSearchSource.wireValue)
+                    put("youtubePreferredClient", settings.youtubePreferredClient.wireValue)
+                    put("youtubeAutoRotateClients", settings.youtubeAutoRotateClients)
+                    put("dynamicShortcutsEnabled", settings.dynamicShortcutsEnabled)
+                    put("autoUpdateCheckEnabled", settings.autoUpdateCheckEnabled)
+                    put("updateCheckFrequency", settings.updateCheckFrequency.wireValue)
                     putJsonObject("lyricOffsets") {
                         lyricOffsets.forEach { put(it.trackId, it.offsetSec) }
                     }
@@ -384,6 +414,36 @@ class BackupManager(
                 bassBoostStrength = ext?.bassBoostStrength,
                 loudnessEnhancerEnabled = ext?.loudnessEnhancerEnabled,
                 loudnessTargetGainMb = ext?.loudnessTargetGainMb,
+                virtualizerEnabled = ext?.virtualizerEnabled,
+                virtualizerStrength = ext?.virtualizerStrength,
+                autoHeadroomEnabled = ext?.autoHeadroomEnabled,
+                profileAvatarColorHex = ext?.profileAvatarColorHex,
+                navigationMode = ext?.navigationMode,
+                startupTab = ext?.startupTab,
+                artworkQuality = ext?.artworkQuality,
+                artworkCornerStyle = ext?.artworkCornerStyle,
+                crossfadeDurationSec = ext?.crossfadeDurationSec,
+                seekIncrementSec = ext?.seekIncrementSec,
+                audioQuality = ext?.audioQuality,
+                pauseOnBluetoothDisconnect = ext?.pauseOnBluetoothDisconnect,
+                autoFetchLyrics = ext?.autoFetchLyrics,
+                lyricsFontSizeSp = ext?.lyricsFontSizeSp,
+                lyricsAlignment = ext?.lyricsAlignment,
+                keepScreenOnLyrics = ext?.keepScreenOnLyrics,
+                lyricsAutoResumeSec = ext?.lyricsAutoResumeSec,
+                lyricsTimingPolicy = ext?.lyricsTimingPolicy,
+                audioCacheMaxMb = ext?.audioCacheMaxMb,
+                wifiOnlyStreaming = ext?.wifiOnlyStreaming,
+                wifiOnlyDownload = ext?.wifiOnlyDownload,
+                cacheArtworkOffline = ext?.cacheArtworkOffline,
+                maxPlayHistoryCount = ext?.maxPlayHistoryCount,
+                maxSearchHistoryCount = ext?.maxSearchHistoryCount,
+                defaultSearchSource = ext?.defaultSearchSource,
+                youtubePreferredClient = ext?.youtubePreferredClient,
+                youtubeAutoRotateClients = ext?.youtubeAutoRotateClients,
+                dynamicShortcutsEnabled = ext?.dynamicShortcutsEnabled,
+                autoUpdateCheckEnabled = ext?.autoUpdateCheckEnabled,
+                updateCheckFrequency = ext?.updateCheckFrequency,
             )
         }
 

@@ -7,16 +7,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -94,8 +90,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.navigation3.runtime.NavEntry
+import com.amiami.liquidmusic.BuildConfig
 import com.amiami.liquidmusic.LiquidMusicContainer
 import com.amiami.liquidmusic.data.repository.RadioRepository
+import com.amiami.liquidmusic.data.update.GitHubReleaseInfo
+import com.amiami.liquidmusic.data.update.UpdateCheckResult
 import com.amiami.liquidmusic.domain.model.AppSettings
 import com.amiami.liquidmusic.domain.model.DownloadStatus
 import com.amiami.liquidmusic.domain.model.ExternalUrlTrackFactory
@@ -103,6 +102,8 @@ import com.amiami.liquidmusic.domain.model.NavigationMode
 import com.amiami.liquidmusic.domain.model.Playlist
 import com.amiami.liquidmusic.domain.model.SearchSource
 import com.amiami.liquidmusic.domain.model.Track
+import com.amiami.liquidmusic.system.AppShortcutsManager
+import com.amiami.liquidmusic.system.ShortcutLaunchRequest
 import com.amiami.liquidmusic.ui.components.AddExternalUrlDialog
 import com.amiami.liquidmusic.ui.components.ArtworkImageLoader
 import com.amiami.liquidmusic.ui.components.HiddenTracksSheet
@@ -142,6 +143,12 @@ import com.amiami.liquidmusic.ui.nowplaying.EqualizerOverlay
 import com.amiami.liquidmusic.ui.nowplaying.LyricOffsetOverlay
 import com.amiami.liquidmusic.ui.nowplaying.NowPlayingOverlay
 import com.amiami.liquidmusic.ui.nowplaying.NowPlayingStageMode
+import com.amiami.liquidmusic.ui.settings.LibraryStatsSnapshot
+import com.amiami.liquidmusic.ui.settings.SettingsOverlay
+import com.amiami.liquidmusic.ui.settings.SettingsPage
+import com.amiami.liquidmusic.ui.theme.ShellBackdropPolicy
+import com.amiami.liquidmusic.ui.theme.ShellBackdropTarget
+import com.amiami.liquidmusic.ui.theme.parseAccentColor
 import dev.liquiddroid.compose.GlassRecipe
 import dev.liquiddroid.compose.GlassSymbol
 import dev.liquiddroid.compose.LiquidIcon
@@ -166,7 +173,6 @@ import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderMotion
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderScrollState
 import io.github.neoruaa.glasmio.scaffold.GlasmioHeaderSpec
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBackMenu
-import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationBarWithTrailingItem
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationLayout
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationOperation
 import io.github.neoruaa.glasmio.scaffold.GlasmioNavigationPhase
@@ -189,9 +195,6 @@ import io.github.neoruaa.glasmio.scaffold.rememberGlasmioSearchTransition
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenu
 import io.github.neoruaa.glasmio.ui.GlasmioCascadingMenuItem
 import io.github.neoruaa.glasmio.ui.GlasmioNavigationBarStyle
-import io.github.neoruaa.glasmio.ui.GlasmioTabBar
-import io.github.neoruaa.glasmio.ui.GlasmioTabBarDefaults
-import io.github.neoruaa.glasmio.ui.GlasmioTabItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -241,6 +244,8 @@ private fun rememberScrollBundle(): ScrollBundle {
 fun LiquidMusicAppShell(
     container: LiquidMusicContainer,
     settings: AppSettings,
+    shortcutRequest: ShortcutLaunchRequest? = null,
+    onConsumeShortcutRequest: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -266,6 +271,7 @@ fun LiquidMusicAppShell(
     val libraryTracks by container.libraryRepository.observeLibraryTracks().collectAsState(emptyList())
     val recentTracks by container.libraryRepository.observeRecentTracks().collectAsState(emptyList())
     val topTracks by container.libraryRepository.observeTopTracks(50).collectAsState(emptyList())
+    val playCounts by container.libraryRepository.observePlayCounts().collectAsState(emptyMap())
     val favoriteIds by container.libraryRepository.observeFavoriteIds().collectAsState(emptySet())
     val favoriteTracks by container.libraryRepository.observeFavoriteTracks().collectAsState(emptyList())
     val dislikedIds by container.libraryRepository.observeDislikedTrackIds().collectAsState(emptySet())
@@ -277,6 +283,26 @@ fun LiquidMusicAppShell(
     val lyricOffsets by remember(container.libraryRepository) {
         container.libraryRepository.observeLyricOffsets()
     }.collectAsState(initial = emptyMap())
+
+    val libraryStats = remember(
+        libraryTracks.size,
+        playlists.size,
+        favoriteIds.size,
+        recentTracks.size,
+        offlineRecords.size,
+        dislikedIds.size,
+        playCounts,
+    ) {
+        LibraryStatsSnapshot(
+            trackCount = libraryTracks.size,
+            playlistCount = playlists.size,
+            favoriteCount = favoriteIds.size,
+            recentCount = recentTracks.size,
+            offlineCount = offlineRecords.size,
+            hiddenCount = dislikedIds.size,
+            totalPlayCount = playCounts.values.sum(),
+        )
+    }
 
     val artworkLoader = remember(container.httpClient, context) {
         ArtworkImageLoader(container.httpClient, context)
@@ -333,7 +359,18 @@ fun LiquidMusicAppShell(
 
     // Navigation & overlays state
     var navState by rememberSaveable(stateSaver = LiquidMusicNavStateSaver) {
-        mutableStateOf(LiquidMusicNavState())
+        val initialTab = TopTab.entries.firstOrNull { it.routeKey == settings.startupTab } ?: TopTab.HOME
+        mutableStateOf(LiquidMusicNavState(activeTab = initialTab))
+    }
+    var appliedStartupTab by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(settings.startupTab) {
+        if (!appliedStartupTab && shortcutRequest == null) {
+            appliedStartupTab = true
+            val preferred = TopTab.entries.firstOrNull { it.routeKey == settings.startupTab }
+            if (preferred != null && navState.currentStack.size == 1 && !navState.isSearching && navState.activeTab != preferred) {
+                navState = navState.selectTab(preferred)
+            }
+        }
     }
     var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
@@ -344,7 +381,11 @@ fun LiquidMusicAppShell(
     var equalizerOpen by rememberSaveable { mutableStateOf(false) }
     var lyricOffsetOpen by rememberSaveable { mutableStateOf(false) }
     var currentTrackHasLyrics by remember { mutableStateOf(false) }
-    var quickSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsInitialPage by rememberSaveable { mutableStateOf(SettingsPage.ROOT) }
+    var settingsOnRootPage by remember { mutableStateOf(true) }
+    var startupUpdateRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+    var hasAutoCheckedUpdate by rememberSaveable { mutableStateOf(false) }
     var libraryManageMenuOpen by remember { mutableStateOf(false) }
     var libraryManageMenuAnchor by remember { mutableStateOf<Rect?>(null) }
     var jamendoDialogOpen by rememberSaveable { mutableStateOf(false) }
@@ -448,20 +489,39 @@ fun LiquidMusicAppShell(
     }
     val headerMotion = rememberShellHeaderMotion(detailMotion, navState.activeTab)
 
-    // Keep backdrop sources strictly separated from floating glass overlays (no recursion)
+    // App-wide strictly acyclic Backdrop DAG (zero rememberCombinedBackdrop / zero self-sampling):
+    //   sidebarBackdrop            <- GlasmioAdaptiveNavigationScaffold outer host (tablet only)
+    //   contentBackdrop            <- GlasmioNavigationScaffold body (never shared with adaptive host)
+    //   barBackdrop                <- 0.5x shared snapshot of contentBackdrop (dock, mini, top-right chrome, EQ when closed)
+    //   dialogBackdrop             <- detached raster of barBackdrop (main-shell modals/menus)
+    //   searchResultsBackdrop      <- SearchResultsScreen subtree only
+    //   sharedSearchResultsBackdrop <- 0.5x shared snapshot of searchResultsBackdrop (search MiniPlayer)
+    //   searchResultsModalBackdrop <- cross-window raster of searchResultsBackdrop
+    //   searchLandingModalBackdrop <- cross-window raster of contentBackdrop
+    //   nowPlayingBackdrop         <- NowPlayingOverlay background subtree only
+    //   nowPlayingModalBackdrop    <- shared snapshot of nowPlayingBackdrop (menus/sheets over NowPlaying)
+    //   settingsBackdrop           <- SettingsOverlay active page (phone) or right detail pane (tablet)
+    //   settingsModalBackdrop      <- cross-window raster of settingsBackdrop (EQ/toasts/menus over Settings)
+    val sidebarBackdrop = rememberLayerBackdrop()
     val contentBackdrop = rememberLayerBackdrop()
     val barBackdrop = rememberSharedGlassBackdrop(contentBackdrop, contentBackdrop)
     val dialogBackdrop = rememberDetachedSharedGlassBackdrop(barBackdrop) { true }
     // Dedicated live backdrop for search-mode MiniPlayer & menus (never composite stale barBackdrop underneath)
     val searchResultsBackdrop = rememberLayerBackdrop()
+    val sharedSearchResultsBackdrop = rememberSharedGlassBackdrop(searchResultsBackdrop, searchResultsBackdrop)
     val searchResultsModalBackdrop = rememberCrossWindowBackdrop(searchResultsBackdrop)
     val searchLandingModalBackdrop = rememberCrossWindowBackdrop(contentBackdrop)
     // Dedicated backdrop recorded on NowPlayingOverlay so menus/sheets opened over it show the player background
     val nowPlayingBackdrop = rememberLayerBackdrop()
     val nowPlayingModalBackdrop = rememberSharedGlassBackdrop(nowPlayingBackdrop, nowPlayingBackdrop)
+    // Dedicated backdrop recorded on SettingsOverlay so EQ/toasts opened from Settings blur Settings itself
+    val settingsBackdrop = rememberLayerBackdrop()
+    val settingsModalBackdrop = rememberCrossWindowBackdrop(settingsBackdrop)
 
     LaunchedEffect(navState.isSearching, selectedSearchSource, searchQuery.text, submittedSearchQuery) {
-        searchBackdropNonce++
+        if (navState.isSearching) {
+            searchBackdropNonce++
+        }
     }
 
     val bottomSystemInsets = WindowInsets.navigationBars.union(
@@ -495,42 +555,14 @@ fun LiquidMusicAppShell(
     val searchTransition = rememberGlasmioSearchTransition(navState.isSearching)
     var searchButtonBounds by remember(layout) { mutableStateOf<Rect?>(null) }
 
-    val topTabDockItems: List<GlasmioTabItem<DockKey>> = remember(navState.activeTab) {
-        TopTab.entries.map { tab ->
-            GlasmioTabItem<DockKey>(
-                key = DockKey.Tab(tab),
-                label = tab.labelJa,
-                symbol = if (tab == navState.activeTab) tab.selectedSymbol else tab.symbol,
-                contentDescription = tab.labelJa,
-            )
-        }
-    }
-    val topBarItems: List<GlasmioTabItem<DockKey>> = remember {
-        TopTab.entries.map { tab ->
-            GlasmioTabItem<DockKey>(
-                key = DockKey.Tab(tab),
-                label = tab.labelJa,
-                symbol = tab.symbol,
-                contentDescription = tab.labelJa,
-            )
-        }
-    }
-    val searchDockItem = remember {
-        GlasmioTabItem<DockKey>(
-            key = DockKey.Search,
-            label = "検索",
-            symbol = SfSymbol.Search,
-            contentDescription = "検索",
-        )
-    }
-
     // Actions wired directly to LiquidMusicContainer
     fun playQueue(tracks: List<Track>, startIndex: Int) {
         if (tracks.isEmpty()) return
         requestNotificationPermissionIfNeeded()
         val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
         container.playbackController.playQueue(tracks, startIndex = safeIdx, autoPlay = true)
-        scope.launch { container.libraryRepository.recordPlay(tracks[safeIdx]) }
+        val maxHistory = settings.maxPlayHistoryCount
+        scope.launch { container.libraryRepository.recordPlay(tracks[safeIdx], maxHistory = maxHistory) }
     }
 
     fun playRadioStation(term: String, displayLabel: String) {
@@ -545,7 +577,7 @@ fun LiquidMusicAppShell(
                 if (result != null && result.tracks.isNotEmpty()) {
                     container.playbackController.setShuffle(true)
                     container.playbackController.playQueue(result.tracks, startIndex = 0, autoPlay = true)
-                    container.libraryRepository.recordPlay(result.tracks.first())
+                    container.libraryRepository.recordPlay(result.tracks.first(), maxHistory = settings.maxPlayHistoryCount)
                     snackbarHostState.currentSnackbarData?.dismiss()
                     snackbarHostState.showSnackbar("「$displayLabel」を再生中")
                 } else {
@@ -559,10 +591,73 @@ fun LiquidMusicAppShell(
         }
     }
 
+    // Keep dynamic App Shortcuts synchronized with pins and user preference
+    LaunchedEffect(settings.dynamicShortcutsEnabled, pins) {
+        AppShortcutsManager.syncDynamicShortcuts(
+            context = context,
+            enabled = settings.dynamicShortcutsEnabled,
+            pins = pins,
+            logger = container.diagnosticsLogger,
+        )
+    }
+
+    // Handle incoming App Shortcut launch / deep-link intents
+    LaunchedEffect(shortcutRequest) {
+        val req = shortcutRequest ?: return@LaunchedEffect
+        onConsumeShortcutRequest()
+        settingsOpen = false
+        nowPlayingOpen = false
+        if (req.playPersonalMix) {
+            playRadioStation(RadioRepository.PERSONAL_MIX_TOKEN, "マイステーション")
+        } else if (!req.routeKey.isNullOrBlank()) {
+            val targetRoute = LiquidMusicRoute.fromRouteKey(req.routeKey)
+            navState = if (targetRoute == LiquidMusicRoute.Search) {
+                navState.openSearch()
+            } else {
+                navState.navigate(targetRoute, fromSidebar = true)
+            }
+        }
+    }
+
+    // Automatic GitHub Releases update check on launch (respecting frequency & skipped version)
+    LaunchedEffect(settings.autoUpdateCheckEnabled, settings.updateCheckFrequency) {
+        if (hasAutoCheckedUpdate) return@LaunchedEffect
+        if (!container.releaseUpdater.shouldAutoCheck(
+                autoUpdateEnabled = settings.autoUpdateCheckEnabled,
+                frequency = settings.updateCheckFrequency,
+                lastCheckEpochMs = settings.lastUpdateCheckEpochMs,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        hasAutoCheckedUpdate = true
+        delay(2_500L)
+        val result = container.releaseUpdater.checkForUpdate(
+            currentVersion = BuildConfig.VERSION_NAME,
+            skippedVersion = settings.skippedUpdateVersion,
+            ignoreSkipped = false,
+        )
+        container.settingsDataStore.updateCacheAndUpdates(
+            lastUpdateCheckEpochMs = System.currentTimeMillis(),
+        )
+        if (result is UpdateCheckResult.UpdateAvailable) {
+            startupUpdateRelease = result.release
+        }
+    }
+
     fun startOfflineDownload(track: Track) {
+        if (settings.wifiOnlyDownload && !container.networkPolicyChecker.isOnUnmeteredWifi()) {
+            scope.launch {
+                snackbarHostState.showSnackbar("「Wi-Fi のみオフライン DL」が有効です（Wi-Fi 接続時にお試しください）")
+            }
+            return
+        }
         scope.launch {
             snackbarHostState.showSnackbar("「${track.title}」をオフライン保存中…")
-            val result = container.offlineDownloadManager.downloadTrack(track)
+            val result = container.offlineDownloadManager.downloadTrack(
+                track = track,
+                cacheArtwork = settings.cacheArtworkOffline,
+            )
             if (result.isSuccess) {
                 snackbarHostState.showSnackbar("「${track.title}」をオフライン保存しました")
             } else {
@@ -618,7 +713,8 @@ fun LiquidMusicAppShell(
         submittedSearchQuery = trimmed
         if (trimmed.isNotEmpty()) {
             searchSubmitNonce++
-            scope.launch { container.libraryRepository.recordSearchQuery(trimmed) }
+            val maxSearch = settings.maxSearchHistoryCount
+            scope.launch { container.libraryRepository.recordSearchQuery(trimmed, maxEntries = maxSearch) }
         }
     }
 
@@ -683,55 +779,18 @@ fun LiquidMusicAppShell(
     }
 
     BackHandler(
-        enabled = !nowPlayingOpen && !quickSettingsOpen && !navState.isSearching && navState.currentStack.size == 1 && navState.canPop,
+        enabled = !nowPlayingOpen && !settingsOpen && !navState.isSearching && navState.currentStack.size == 1 && navState.canPop,
     ) {
         navState = navState.popBack()
     }
 
     val reduceMotion = settings.reduceMotion
+    val shellGlassColors = LocalGlassColors.current
+    // Pause occluded background equalizer animations while overlays cover the shell so
+    // contentBackdrop is not invalidated at 60fps behind NowPlaying or Settings.
+    val shellVisualPlaying = playbackSummary.isPlaying && !nowPlayingOpen && !settingsOpen
 
-    CompositionLocalProvider(
-        LocalBottomChromePadding provides bottomChromePadding,
-        LocalArtworkImageLoader provides artworkLoader,
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            GlasmioAdaptiveNavigationScaffold(
-                state = adaptiveState,
-                layout = layout,
-                contentBackdrop = contentBackdrop,
-                sidebar = {
-                    if (isTablet) {
-                        LiquidMusicSidebar(
-                            currentRoute = navState.currentRoute,
-                            userName = settings.userName,
-                            collapsedSections = settings.collapsedSections,
-                            pins = pins,
-                            playlists = playlists,
-                            onNavigate = { route ->
-                                navState = navState.navigate(route, fromSidebar = true)
-                                if (configuration.screenWidthDp < 840) {
-                                    adaptiveState.sidebarExpanded = false
-                                }
-                            },
-                            onToggleSection = { sectionId, collapsed ->
-                                scope.launch {
-                                    container.settingsDataStore.setSectionCollapsed(sectionId, collapsed)
-                                }
-                            },
-                            onRemovePin = { routeKey ->
-                                scope.launch { container.libraryRepository.removePin(routeKey) }
-                            },
-                            onSwitchToTabs = {
-                                adaptiveState.sidebarExpanded = false
-                                scope.launch {
-                                    container.settingsDataStore.updateNavigationMode(NavigationMode.TABS)
-                                }
-                            },
-                            onOpenQuickSettings = { quickSettingsOpen = true },
-                        )
-                    }
-                },
-            ) {
+    val adaptiveShellContent: @Composable () -> Unit = {
                 GlasmioFloatingSearch(
                     active = navState.isSearching,
                     query = searchQuery,
@@ -803,7 +862,7 @@ fun LiquidMusicAppShell(
                                 catalogRepository = container.musicCatalogRepository,
                                 currentTrackId = playbackSummary.currentTrackId,
                                 loadingTrackId = loadingTrackId,
-                                isPlaying = playbackSummary.isPlaying,
+                                isPlaying = shellVisualPlaying,
                                 favoriteIds = favoriteIds,
                                 reduceMotion = reduceMotion,
                                 submitNonce = searchSubmitNonce,
@@ -869,26 +928,20 @@ fun LiquidMusicAppShell(
                                     )
                                 },
                                 topBarPreferredWidth = if (isTablet) {
-                                    GlasmioTabBarDefaults.preferredWidth(topBarItems, showsSidebar = true)
+                                    460.dp
                                 } else {
                                     null
                                 },
                                 topBar = if (!isTablet) {
                                     null
                                 } else { availableWidth ->
-                                    val selectedKey: DockKey = if (navState.isSearching) {
-                                        DockKey.Search
-                                    } else {
-                                        DockKey.Tab(navState.activeTab)
-                                    }
-                                    GlasmioTabBar(
-                                        items = topBarItems,
-                                        selectedKey = selectedKey,
-                                        onSelected = ::selectDockKey,
-                                        onReselect = ::selectDockKey,
-                                        searchKey = DockKey.Search,
-                                        onSearchClick = { selectDockKey(DockKey.Search) },
-                                        searchLabel = "検索",
+                                    LiquidMusicTabletTopTabBar(
+                                        items = TopTab.entries,
+                                        selectedTab = navState.activeTab,
+                                        isSearchSelected = navState.isSearching,
+                                        sidebarToggleLabel = if (adaptiveState.sidebarExpanded) "サイドバーを隠す" else "サイドバーを表示",
+                                        onSelectTab = { tab -> selectDockKey(DockKey.Tab(tab)) },
+                                        onSelectSearch = { selectDockKey(DockKey.Search) },
                                         onSidebarToggle = {
                                             adaptiveState.toggleSidebar()
                                             scope.launch {
@@ -897,8 +950,6 @@ fun LiquidMusicAppShell(
                                                 )
                                             }
                                         },
-                                        sidebarToggleLabel = if (adaptiveState.sidebarExpanded) "サイドバーを隠す" else "サイドバーを表示",
-                                        backdrop = barBackdrop,
                                         onSearchBoundsChanged = { bounds ->
                                             if (!navState.isSearching) searchButtonBounds = bounds
                                         },
@@ -939,7 +990,7 @@ fun LiquidMusicAppShell(
                                                 isPinned = isPinned,
                                                 currentTrackId = playbackSummary.currentTrackId,
                                                 loadingTrackId = loadingTrackId,
-                                                isPlaying = playbackSummary.isPlaying,
+                                                isPlaying = shellVisualPlaying,
                                                 favoriteIds = favoriteIds,
                                                 dislikedIds = dislikedIds,
                                                 activeDownloads = activeDownloads,
@@ -963,7 +1014,7 @@ fun LiquidMusicAppShell(
                                                 isPinned = isPinned,
                                                 currentTrackId = playbackSummary.currentTrackId,
                                                 loadingTrackId = loadingTrackId,
-                                                isPlaying = playbackSummary.isPlaying,
+                                                isPlaying = shellVisualPlaying,
                                                 favoriteIds = favoriteIds,
                                                 dislikedIds = dislikedIds,
                                                 activeDownloads = activeDownloads,
@@ -987,7 +1038,7 @@ fun LiquidMusicAppShell(
                                                 isPinned = isPinned,
                                                 currentTrackId = playbackSummary.currentTrackId,
                                                 loadingTrackId = loadingTrackId,
-                                                isPlaying = playbackSummary.isPlaying,
+                                                isPlaying = shellVisualPlaying,
                                                 favoriteIds = favoriteIds,
                                                 dislikedIds = dislikedIds,
                                                 activeDownloads = activeDownloads,
@@ -1011,7 +1062,7 @@ fun LiquidMusicAppShell(
                                                 isPinned = isPinned,
                                                 currentTrackId = playbackSummary.currentTrackId,
                                                 loadingTrackId = loadingTrackId,
-                                                isPlaying = playbackSummary.isPlaying,
+                                                isPlaying = shellVisualPlaying,
                                                 favoriteIds = favoriteIds,
                                                 dislikedIds = dislikedIds,
                                                 activeDownloads = activeDownloads,
@@ -1035,7 +1086,7 @@ fun LiquidMusicAppShell(
                                                 isPinned = isPinned,
                                                 currentTrackId = playbackSummary.currentTrackId,
                                                 loadingTrackId = loadingTrackId,
-                                                isPlaying = playbackSummary.isPlaying,
+                                                isPlaying = shellVisualPlaying,
                                                 favoriteIds = favoriteIds,
                                                 dislikedIds = dislikedIds,
                                                 activeDownloads = activeDownloads,
@@ -1076,7 +1127,7 @@ fun LiquidMusicAppShell(
                                                 importProgress = importProgress,
                                                 currentTrackId = playbackSummary.currentTrackId,
                                                 loadingTrackId = loadingTrackId,
-                                                isPlaying = playbackSummary.isPlaying,
+                                                isPlaying = shellVisualPlaying,
                                                 favoriteIds = favoriteIds,
                                                 dislikedIds = dislikedIds,
                                                 reduceMotion = reduceMotion,
@@ -1131,7 +1182,7 @@ fun LiquidMusicAppShell(
                                                 libraryTracks = libraryTracks,
                                                 currentTrackId = playbackSummary.currentTrackId,
                                                 loadingTrackId = loadingTrackId,
-                                                isPlaying = playbackSummary.isPlaying,
+                                                isPlaying = shellVisualPlaying,
                                                 favoriteIds = favoriteIds,
                                                 dislikedIds = dislikedIds,
                                                 activeDownloads = activeDownloads,
@@ -1166,7 +1217,7 @@ fun LiquidMusicAppShell(
                                                 catalogRepository = container.musicCatalogRepository,
                                                 currentTrackId = playbackSummary.currentTrackId,
                                                 loadingTrackId = loadingTrackId,
-                                                isPlaying = playbackSummary.isPlaying,
+                                                isPlaying = shellVisualPlaying,
                                                 favoriteIds = favoriteIds,
                                                 dislikedIds = dislikedIds,
                                                 activeDownloads = activeDownloads,
@@ -1252,7 +1303,7 @@ fun LiquidMusicAppShell(
                                                             searchHistory = searchHistory,
                                                             libraryTracks = libraryTracks,
                                                             currentTrackId = playbackSummary.currentTrackId,
-                                                            isPlaying = playbackSummary.isPlaying,
+                                                            isPlaying = shellVisualPlaying,
                                                             favoriteIds = favoriteIds,
                                                             reduceMotion = reduceMotion,
                                                             onSelectSource = ::selectSearchSource,
@@ -1281,7 +1332,6 @@ fun LiquidMusicAppShell(
                                             } else {
                                                 LiquidTabHost(
                                                     selected = navState.activeTab,
-                                                    prepare = TopTab.entries,
                                                 ) { tab, _ ->
                                                     saveableHolder.SaveableStateProvider("tab_${tab.name}") {
                                                         val scroll = tabScrolls.getValue(tab)
@@ -1310,6 +1360,9 @@ fun LiquidMusicAppShell(
                                                                     loadingTrackId = loadingTrackId,
                                                                     loadingStationTerm = loadingStationTerm,
                                                                     dislikedIds = dislikedIds,
+                                                                    recentTracks = recentTracks,
+                                                                    topTracks = topTracks,
+                                                                    playCounts = playCounts,
                                                                     modifier = Modifier.nestedScroll(navScrollState.nestedScrollConnection),
                                                                 )
                                                                 TopTab.NEW -> NewScreen(
@@ -1318,7 +1371,7 @@ fun LiquidMusicAppShell(
                                                                     collapseProgress = { scroll.collapseState.value },
                                                                     catalogRepository = container.musicCatalogRepository,
                                                                     currentTrackId = playbackSummary.currentTrackId,
-                                                                    isPlaying = playbackSummary.isPlaying,
+                                                                    isPlaying = shellVisualPlaying,
                                                                     favoriteIds = favoriteIds,
                                                                     reduceMotion = reduceMotion,
                                                                     onPlayQueue = ::playQueue,
@@ -1373,19 +1426,20 @@ fun LiquidMusicAppShell(
 
                                                             // Subtle gradient fade under floating bottom bars on phone
                                                             if (!isTablet) {
-                                                                val bg = LocalGlassColors.current.groupedBackground
+                                                                val bg = MaterialTheme.colorScheme.background
+                                                                val bottomFadeBrush = remember(bg) {
+                                                                    Brush.verticalGradient(
+                                                                        0f to bg.copy(alpha = 0f),
+                                                                        0.60f to bg.copy(alpha = 0.22f),
+                                                                        1f to bg.copy(alpha = 0.45f),
+                                                                    )
+                                                                }
                                                                 Box(
                                                                     modifier = Modifier
                                                                         .align(Alignment.BottomCenter)
                                                                         .fillMaxWidth()
                                                                         .height(bottomChromePadding)
-                                                                        .background(
-                                                                            Brush.verticalGradient(
-                                                                                0f to bg.copy(alpha = 0f),
-                                                                                0.55f to bg.copy(alpha = 0.55f),
-                                                                                1f to bg.copy(alpha = 0.85f),
-                                                                            ),
-                                                                        ),
+                                                                        .background(bottomFadeBrush),
                                                                 )
                                                             }
                                                             GlasmioPageTitle(TAB_ROOT_KEY)
@@ -1404,8 +1458,9 @@ fun LiquidMusicAppShell(
                             val searchMorphProgress by remember(searchTransition) {
                                 derivedStateOf { searchTransition.progressState.value.coerceIn(0f, 1f) }
                             }
-                            if (!isTablet && (!navState.isSearching || searchMorphProgress < 1f)) {
+                            if (!isTablet && !nowPlayingOpen && !settingsOpen && (!navState.isSearching || searchMorphProgress < 1f)) {
                                 GlasmioBackdropProvider(barBackdrop) {
+                                    val needsSearchMorphLayer = navState.isSearching || searchMorphProgress > 0.001f
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
@@ -1421,33 +1476,37 @@ fun LiquidMusicAppShell(
                                                     }
                                                 }
                                             }
-                                            .graphicsLayer {
-                                                val p = searchMorphProgress
-                                                alpha = 1f - p
-                                                val s = 1f - 0.06f * p
-                                                scaleX = s
-                                                scaleY = s
-                                                transformOrigin = TransformOrigin(if (isRtl) 0f else 1f, 1f)
-                                            },
+                                            .then(
+                                                if (needsSearchMorphLayer) {
+                                                    Modifier.graphicsLayer {
+                                                        val p = searchMorphProgress
+                                                        alpha = 1f - p
+                                                        val s = 1f - 0.06f * p
+                                                        scaleX = s
+                                                        scaleY = s
+                                                        transformOrigin = TransformOrigin(if (isRtl) 0f else 1f, 1f)
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                     ) {
                                         // 1. Phone bottom tab bar with detached circular Search button
-                                        GlasmioNavigationBarWithTrailingItem(
-                                            items = topTabDockItems,
-                                            trailingItem = searchDockItem,
-                                            selectedKey = DockKey.Tab(navState.activeTab),
-                                            onSelected = ::selectDockKey,
-                                            onReselect = ::selectDockKey,
+                                        //    (LiquidPane shells + non-blackening frosted sliding pill)
+                                        LiquidMusicPhoneBottomDock(
+                                            items = TopTab.entries,
+                                            selectedTab = navState.activeTab,
+                                            isHorizontalStyle = isHorizontalPhoneBar,
+                                            compactProgress = navScrollState.compactProgress,
+                                            dockHeight = barStyle.surfaceHeight,
+                                            onSelectTab = { tab -> selectDockKey(DockKey.Tab(tab)) },
+                                            onSelectSearch = { selectDockKey(DockKey.Search) },
                                             onExpand = {
                                                 navScrollState.expand()
                                                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                             },
-                                            compactProgress = navScrollState.compactProgress,
-                                            style = barStyle,
-                                            detachTrailingItem = true,
-                                            equalHorizontalTabs = true,
-                                            backdrop = barBackdrop,
-                                            onItemBoundsChanged = { key, bounds ->
-                                                if (key == DockKey.Search && !navState.isSearching) {
+                                            onSearchBoundsChanged = { bounds ->
+                                                if (!navState.isSearching) {
                                                     searchButtonBounds = bounds
                                                 }
                                             },
@@ -1475,7 +1534,7 @@ fun LiquidMusicAppShell(
                                         )
                                     }
                                 }
-                            } else if (isTablet && !navState.isSearching) {
+                            } else if (isTablet && !navState.isSearching && !nowPlayingOpen && !settingsOpen) {
                                 GlasmioBackdropProvider(barBackdrop) {
                                     Box(
                                         modifier = Modifier
@@ -1507,15 +1566,72 @@ fun LiquidMusicAppShell(
                         }
                     }
                 }
+    }
+
+    CompositionLocalProvider(
+        LocalBottomChromePadding provides bottomChromePadding,
+        LocalArtworkImageLoader provides artworkLoader,
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Skip GlasmioAdaptiveNavigationScaffold on phones to avoid unused full-screen
+            // LayerBackdrop + CrossWindowBackdrop + sidebar coordinator allocation per frame.
+            if (isTablet) {
+                GlasmioAdaptiveNavigationScaffold(
+                    state = adaptiveState,
+                    layout = layout,
+                    contentBackdrop = sidebarBackdrop,
+                    sidebar = {
+                        LiquidMusicSidebar(
+                            currentRoute = navState.currentRoute,
+                            userName = settings.userName,
+                            profileAvatarColorHex = settings.profileAvatarColorHex,
+                            collapsedSections = settings.collapsedSections,
+                            pins = pins,
+                            playlists = playlists,
+                            onNavigate = { route ->
+                                navState = navState.navigate(route, fromSidebar = true)
+                                if (configuration.screenWidthDp < 840) {
+                                    adaptiveState.sidebarExpanded = false
+                                }
+                            },
+                            onToggleSection = { sectionId, collapsed ->
+                                scope.launch {
+                                    container.settingsDataStore.setSectionCollapsed(sectionId, collapsed)
+                                }
+                            },
+                            onRemovePin = { routeKey ->
+                                scope.launch { container.libraryRepository.removePin(routeKey) }
+                            },
+                            onSwitchToTabs = {
+                                adaptiveState.sidebarExpanded = false
+                                scope.launch {
+                                    container.settingsDataStore.updateNavigationMode(NavigationMode.TABS)
+                                }
+                            },
+                            onOpenProfile = {
+                                settingsInitialPage = SettingsPage.PROFILE
+                                settingsOpen = true
+                            },
+                            onOpenSettings = {
+                                settingsInitialPage = SettingsPage.ROOT
+                                settingsOpen = true
+                            },
+                        )
+                    },
+                ) {
+                    adaptiveShellContent()
+                }
+            } else {
+                adaptiveShellContent()
             }
 
             // Search-mode MiniPlayer anchored directly above GlasmioFloatingSearch when keyboard is hidden
-            val searchMiniVisible = navState.isSearching && !nowPlayingOpen && !quickSettingsOpen && !equalizerOpen && !imeVisible
+            val searchMiniVisible = navState.isSearching && !nowPlayingOpen && !settingsOpen && !equalizerOpen && !imeVisible
             val searchToolbarHeight = LocalGlassDimensions.current.iconButtonSize
             val activeSearchMiniBackdrop = if (searchQuery.text.isNotEmpty()) {
-                searchResultsBackdrop
+                sharedSearchResultsBackdrop
             } else {
-                contentBackdrop
+                barBackdrop
             }
             AnimatedVisibility(
                 visible = searchMiniVisible,
@@ -1576,7 +1692,7 @@ fun LiquidMusicAppShell(
             }
 
             // Root-level unobstructed top-right Liquid Glass action row (aligned on identical centerline)
-            if (!navState.isSearching && !nowPlayingOpen && !quickSettingsOpen && !equalizerOpen) {
+            if (!navState.isSearching && !nowPlayingOpen && !settingsOpen && !equalizerOpen) {
                 val showLibraryPill = navState.activeTab == TopTab.LIBRARY && navState.currentStack.size == 1
                 GlasmioBackdropProvider(barBackdrop) {
                     Row(
@@ -1651,45 +1767,68 @@ fun LiquidMusicAppShell(
                             }
                         }
 
-                        val settingsInteraction = remember { MutableInteractionSource() }
-                        val pressed by settingsInteraction.collectIsPressedAsState()
-                        val pressScale by animateFloatAsState(
-                            targetValue = if (pressed) 0.90f else 1f,
-                            animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
-                            label = "SettingsBtnScale",
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .graphicsLayer {
-                                    scaleX = pressScale
-                                    scaleY = pressScale
-                                }
-                                .clip(CircleShape)
-                                .clickable(
-                                    interactionSource = settingsInteraction,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClickLabel = "外観・Liquid Glass 設定",
-                                ) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                                    container.diagnosticsLogger.info("QuickSettings button tapped")
-                                    quickSettingsOpen = true
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            LiquidPane(
-                                recipe = GlassRecipe.RegularSmall,
-                                shape = CircleShape,
-                                modifier = Modifier.size(44.dp),
+                        val showProfileChip = navState.activeTab == TopTab.HOME && navState.currentStack.size == 1 && !navState.isSearching
+                        if (showProfileChip) {
+                            val avatarColor = parseAccentColor(settings.profileAvatarColorHex)
+                            val initial = settings.userName.trim().firstOrNull()?.uppercaseChar()?.toString()
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "アカウントとプロファイル",
+                                    ) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                        settingsInitialPage = SettingsPage.PROFILE
+                                        settingsOpen = true
+                                    },
+                                contentAlignment = Alignment.Center,
                             ) {
-                                LiquidIcon(
-                                    symbol = GlassSymbol.Vector(Heroicons.Outline.AdjustmentsHorizontal),
-                                    contentDescription = "外観・Liquid Glass 設定",
-                                    size = 20.dp,
-                                    tint = LocalGlassColors.current.content,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(avatarColor),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (initial != null) {
+                                        androidx.compose.material3.Text(
+                                            text = initial,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                            ),
+                                            color = androidx.compose.ui.graphics.Color.White,
+                                        )
+                                    } else {
+                                        LiquidIcon(
+                                            symbol = GlassSymbol.Vector(Heroicons.Solid.User),
+                                            contentDescription = "プロファイル",
+                                            size = 18.dp,
+                                            tint = androidx.compose.ui.graphics.Color.White,
+                                        )
+                                    }
+                                }
                             }
+                        }
+
+                        LiquidPane(
+                            recipe = GlassRecipe.RegularSmall,
+                            shape = CircleShape,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                container.diagnosticsLogger.info("Settings button tapped")
+                                settingsInitialPage = SettingsPage.ROOT
+                                settingsOpen = true
+                            },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            LiquidIcon(
+                                symbol = GlassSymbol.Vector(Heroicons.Solid.Cog6Tooth),
+                                contentDescription = "設定",
+                                size = 20.dp,
+                                tint = LocalGlassColors.current.content,
+                            )
                         }
                     }
                 }
@@ -1711,6 +1850,7 @@ fun LiquidMusicAppShell(
                 readLivePositionMs = { container.playbackController.getLivePositionMs() },
                 favoriteIds = favoriteIds,
                 reduceMotion = reduceMotion,
+                settings = settings,
                 onDismiss = {
                     menuRequest = null
                     lyricOffsetOpen = false
@@ -1781,13 +1921,25 @@ fun LiquidMusicAppShell(
                 onDismiss = { lyricOffsetOpen = false },
             )
 
-            // In-window Liquid Glass Equalizer, Preamp, BassBoost, Loudness, Virtualizer & Reverb sheet
+            // In-window Liquid Glass Equalizer, Auto-Headroom, BassBoost, Loudness & Virtualizer sheet
+            val equalizerBackdropTarget = ShellBackdropPolicy.resolveEqualizerBackdropTarget(
+                nowPlayingOpen = nowPlayingOpen,
+                settingsOpen = settingsOpen,
+            )
+            val equalizerBackdrop = when (equalizerBackdropTarget) {
+                ShellBackdropTarget.SETTINGS -> settingsBackdrop
+                ShellBackdropTarget.NOW_PLAYING -> nowPlayingBackdrop
+                else -> barBackdrop
+            }
             EqualizerOverlay(
                 visible = equalizerOpen,
-                backdrop = if (nowPlayingOpen) nowPlayingBackdrop else barBackdrop,
+                backdrop = equalizerBackdrop,
                 audioEffectStateFlow = container.audioEffectController.state,
                 reduceMotion = reduceMotion,
                 onDismiss = { equalizerOpen = false },
+                onSetAutoHeadroomEnabled = { enabled ->
+                    container.audioEffectController.setAutoHeadroomEnabled(enabled)
+                },
                 onSetEqualizerEnabled = { enabled ->
                     container.audioEffectController.setEqualizerEnabled(enabled)
                 },
@@ -1795,10 +1947,7 @@ fun LiquidMusicAppShell(
                     container.audioEffectController.setEqualizerPreset(preset)
                 },
                 onSetBandLevel = { idx, levelMb ->
-                    container.audioEffectController.setBandLevel(idx, levelMb)
-                },
-                onSetPreampGain = { gainMb ->
-                    container.audioEffectController.setPreampGain(gainMb)
+                    container.audioEffectController.setBandLevel(idx, levelMb, persist = false)
                 },
                 onResetEqualizer = {
                     container.audioEffectController.resetEqualizer()
@@ -1807,47 +1956,40 @@ fun LiquidMusicAppShell(
                     container.audioEffectController.setBassBoostEnabled(enabled)
                 },
                 onSetBassBoostStrength = { strength ->
-                    container.audioEffectController.setBassBoostStrength(strength)
+                    container.audioEffectController.setBassBoostStrength(strength, persist = false)
                 },
                 onSetLoudnessEnabled = { enabled ->
                     container.audioEffectController.setLoudnessEnhancerEnabled(enabled)
                 },
                 onSetLoudnessGain = { gainMb ->
-                    container.audioEffectController.setLoudnessTargetGain(gainMb)
+                    container.audioEffectController.setLoudnessTargetGain(gainMb, persist = false)
                 },
                 onSetVirtualizerEnabled = { enabled ->
                     container.audioEffectController.setVirtualizerEnabled(enabled)
                 },
                 onSetVirtualizerStrength = { strength ->
-                    container.audioEffectController.setVirtualizerStrength(strength)
+                    container.audioEffectController.setVirtualizerStrength(strength, persist = false)
                 },
-                onSetSpatialReverbPreset = { preset ->
-                    container.audioEffectController.setSpatialReverbPreset(preset)
+                onCommitEffects = {
+                    container.audioEffectController.persistCurrentEffects()
                 },
             )
 
-            // In-window Liquid Glass quick settings overlay (deterministic single-tap presentation)
-            QuickSettingsOverlay(
-                visible = quickSettingsOpen,
-                backdrop = barBackdrop,
+            // Phase 7 full iOS 26-style Settings overlay (2-pane on tablets, drill-down on phones)
+            // Records its active surface into settingsBackdrop so EQ/toasts blur Settings itself.
+            SettingsOverlay(
+                visible = settingsOpen,
+                initialPage = settingsInitialPage,
+                surfaceBackdrop = settingsBackdrop,
+                container = container,
                 settings = settings,
-                notificationPermissionGranted = notificationGranted,
+                pins = pins,
+                stats = libraryStats,
+                notificationGranted = notificationGranted,
                 reduceMotion = reduceMotion,
-                onDismiss = { quickSettingsOpen = false },
-                onAppearanceChange = { mode ->
-                    scope.launch { container.settingsDataStore.updateAppearance(mode) }
-                },
-                onAccentChange = { hex ->
-                    scope.launch { container.settingsDataStore.updateAccentHex(hex) }
-                },
-                onRefractionChange = { enabled ->
-                    scope.launch { container.settingsDataStore.updateLiquidGlass(refractionEnabled = enabled) }
-                },
-                onReducedTransparencyChange = { enabled ->
-                    scope.launch { container.settingsDataStore.updateLiquidGlass(reducedTransparency = enabled) }
-                },
-                onHapticsChange = { enabled ->
-                    scope.launch { container.settingsDataStore.updateDisplayAndAccessibility(hapticsEnabled = enabled) }
+                onDismiss = { settingsOpen = false },
+                onShowMessage = { msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
                 },
                 onRequestNotificationPermission = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1856,41 +1998,63 @@ fun LiquidMusicAppShell(
                     }
                 },
                 onOpenEqualizer = { equalizerOpen = true },
+                onRequestLocalImport = { safImportLauncher.launch(arrayOf("audio/*")) },
+                onRequestAddUrl = { addUrlDialogOpen = true },
+                onOpenHiddenTracks = { hiddenSheetOpen = true },
+                onCurrentPageChanged = { page -> settingsOnRootPage = page == SettingsPage.ROOT },
             )
 
-            // Modals & cascading context menu sample the active surface (NowPlaying / Search / Main shell)
-            val activeModalBackdrop = when {
-                nowPlayingOpen -> nowPlayingModalBackdrop
-                navState.isSearching && searchQuery.text.isNotEmpty() -> searchResultsModalBackdrop
-                navState.isSearching -> searchLandingModalBackdrop
-                else -> dialogBackdrop
+            // Modals, cascading context menu, and toasts sample the active surface
+            val activeModalTarget = ShellBackdropPolicy.resolveModalBackdropTarget(
+                nowPlayingOpen = nowPlayingOpen,
+                settingsOpen = settingsOpen,
+                isSearching = navState.isSearching,
+                hasSearchQuery = searchQuery.text.isNotEmpty(),
+            )
+            val activeModalBackdrop = when (activeModalTarget) {
+                ShellBackdropTarget.SETTINGS -> settingsModalBackdrop
+                ShellBackdropTarget.NOW_PLAYING -> nowPlayingModalBackdrop
+                ShellBackdropTarget.SEARCH_RESULTS -> searchResultsModalBackdrop
+                ShellBackdropTarget.MAIN_CONTENT -> searchLandingModalBackdrop
+                ShellBackdropTarget.MAIN_BAR -> dialogBackdrop
             }
-            val toastBackdrop = when {
-                nowPlayingOpen -> nowPlayingBackdrop
-                navState.isSearching && searchQuery.text.isNotEmpty() -> searchResultsBackdrop
-                navState.isSearching -> contentBackdrop
-                else -> barBackdrop
+            val toastTarget = ShellBackdropPolicy.resolveToastBackdropTarget(
+                nowPlayingOpen = nowPlayingOpen,
+                settingsOpen = settingsOpen,
+                isSearching = navState.isSearching,
+                hasSearchQuery = searchQuery.text.isNotEmpty(),
+            )
+            val toastBackdrop = when (toastTarget) {
+                ShellBackdropTarget.SETTINGS -> settingsBackdrop
+                ShellBackdropTarget.NOW_PLAYING -> nowPlayingBackdrop
+                ShellBackdropTarget.SEARCH_RESULTS -> searchResultsBackdrop
+                ShellBackdropTarget.MAIN_CONTENT -> contentBackdrop
+                ShellBackdropTarget.MAIN_BAR -> barBackdrop
             }
             val toastBottomPadding = when {
+                settingsOpen -> if (settingsOnRootPage) bottomInsetDp + 84.dp else bottomInsetDp + 24.dp
                 nowPlayingOpen -> bottomInsetDp + 28.dp
                 navState.isSearching -> dockBottomMargin + bottomInsetDp + searchToolbarHeight + (if (searchMiniVisible) 78.dp else 18.dp)
                 else -> (bottomChromePadding - 12.dp).coerceAtLeast(16.dp)
             }
+            val toastColors = if (nowPlayingOpen && !settingsOpen) {
+                defaultGlassColors(isDark = true, accent = shellGlassColors.accent)
+            } else {
+                shellGlassColors
+            }
             GlasmioBackdropProvider(toastBackdrop) {
-                LiquidToastHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .zIndex(30f)
-                        .padding(bottom = toastBottomPadding),
-                )
+                CompositionLocalProvider(LocalGlassColors provides toastColors) {
+                    LiquidToastHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .zIndex(30f)
+                            .padding(bottom = toastBottomPadding),
+                    )
+                }
             }
 
-            val modalColors = if (nowPlayingOpen) {
-                defaultGlassColors(isDark = true, accent = LocalGlassColors.current.accent)
-            } else {
-                LocalGlassColors.current
-            }
+            val modalColors = toastColors
             CompositionLocalProvider(
                 LocalBlurBackdrop provides activeModalBackdrop,
                 LocalGlassColors provides modalColors,
@@ -2224,6 +2388,22 @@ fun LiquidMusicAppShell(
                             container.settingsDataStore.updateJamendoClientId(clientId)
                             snackbarHostState.showSnackbar("Jamendo client_id を保存しました")
                         }
+                    },
+                )
+
+                val discoveredUpdate = startupUpdateRelease
+                LiquidConfirmDialog(
+                    visible = discoveredUpdate != null,
+                    title = "新しいアップデート (${discoveredUpdate?.tagName.orEmpty()})",
+                    message = discoveredUpdate?.body?.take(260)?.ifBlank {
+                        "GitHub Releases に新しいバージョンが公開されています。「アップデートと情報」画面から詳細確認・ダウンロードできます。"
+                    } ?: "",
+                    confirmLabel = "詳細を確認",
+                    onDismiss = { startupUpdateRelease = null },
+                    onConfirm = {
+                        startupUpdateRelease = null
+                        settingsInitialPage = SettingsPage.UPDATES_ABOUT
+                        settingsOpen = true
                     },
                 )
             }

@@ -12,6 +12,9 @@ data class EqualizerBandInfo(
 
 data class AudioEffectState(
     val audioSessionId: Int = 0,
+    val autoHeadroomEnabled: Boolean = true,
+    val headroomGain: Float = 1.0f,
+    val headroomAttenuationDb: Float = 0f,
     val equalizerSupported: Boolean = false,
     val equalizerEnabled: Boolean = false,
     val isExtendedBandEngine: Boolean = false,

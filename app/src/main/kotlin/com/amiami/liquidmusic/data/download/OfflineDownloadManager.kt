@@ -45,7 +45,10 @@ class OfflineDownloadManager(
     private val _activeDownloads = MutableStateFlow<Map<String, DownloadProgress>>(emptyMap())
     val activeDownloads: StateFlow<Map<String, DownloadProgress>> = _activeDownloads.asStateFlow()
 
-    suspend fun downloadTrack(track: Track): Result<File> = withContext(Dispatchers.IO) {
+    suspend fun downloadTrack(
+        track: Track,
+        cacheArtwork: Boolean = true,
+    ): Result<File> = withContext(Dispatchers.IO) {
         val url = track.streamUrl?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
         if (track.source == AudioSource.YOUTUBE || track.isLocal || url == null) {
             return@withContext Result.failure(
@@ -117,8 +120,8 @@ class OfflineDownloadManager(
                 Triple(targetFile, contentType, downloaded)
             }
 
-            // Best-effort artwork caching (do not fail audio download if cover art fails).
-            val localArtPath = fetchArtworkBestEffort(track.artworkUrl, safeName)
+            // Best-effort artwork caching (respects user's offline artwork preference).
+            val localArtPath = if (cacheArtwork) fetchArtworkBestEffort(track.artworkUrl, safeName) else null
 
             libraryRepository.saveOfflineDownload(
                 track = track,

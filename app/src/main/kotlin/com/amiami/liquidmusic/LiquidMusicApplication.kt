@@ -9,7 +9,10 @@ import com.amiami.liquidmusic.data.local.datastore.SettingsDataStore
 import com.amiami.liquidmusic.data.local.db.LiquidMusicDatabase
 import com.amiami.liquidmusic.data.local.media.LocalAudioImporter
 import com.amiami.liquidmusic.data.lyrics.LyricsRepository
+import com.amiami.liquidmusic.data.remote.AndroidNetworkPolicyChecker
 import com.amiami.liquidmusic.data.remote.NetworkFactory
+import com.amiami.liquidmusic.data.remote.NetworkPolicyChecker
+import com.amiami.liquidmusic.data.update.GitHubReleaseUpdater
 import com.amiami.liquidmusic.data.remote.sources.AudiusClient
 import com.amiami.liquidmusic.data.remote.sources.InternetArchiveClient
 import com.amiami.liquidmusic.data.remote.sources.ItunesClient
@@ -130,10 +133,19 @@ class LiquidMusicContainer(context: Context) {
         )
     }
 
+    val networkPolicyChecker: NetworkPolicyChecker = AndroidNetworkPolicyChecker(appContext)
+
+    val releaseUpdater: GitHubReleaseUpdater = GitHubReleaseUpdater(
+        httpClient = httpClient,
+        logger = diagnosticsLogger,
+    )
+
     val youTubeStreamResolveCoordinator: YouTubeStreamResolveCoordinator =
         YouTubeStreamResolveCoordinator(
             youTubeRepository = youTubeRepository,
             logger = diagnosticsLogger,
+            settingsDataStore = settingsDataStore,
+            innerTubeClient = innerTubeClient,
         )
 
     val audioEffectController: AudioEffectController = AudioEffectController(

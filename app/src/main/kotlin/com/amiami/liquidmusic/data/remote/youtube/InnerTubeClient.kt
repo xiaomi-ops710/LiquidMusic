@@ -5,9 +5,11 @@ import com.amiami.liquidmusic.data.remote.NetworkFactory
 import com.amiami.liquidmusic.data.remote.TextParsingUtils
 import com.amiami.liquidmusic.data.remote.postJson
 import com.amiami.liquidmusic.data.remote.raceFirstSuccess
+import com.amiami.liquidmusic.domain.model.AudioQuality
 import com.amiami.liquidmusic.domain.model.ResolvedAudioStream
 import com.amiami.liquidmusic.domain.model.Track
 import com.amiami.liquidmusic.domain.model.YouTubeClientKind
+import com.amiami.liquidmusic.domain.model.YouTubeClientPreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -68,6 +70,12 @@ class InnerTubeClient(
 
     override val name: String = "InnerTube"
 
+    @Volatile
+    var preferredClient: YouTubeClientPreference = YouTubeClientPreference.AUTO
+
+    @Volatile
+    var audioQuality: AudioQuality = AudioQuality.HIGH
+
     private val fastHttpClient: OkHttpClient = httpClient.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(7, TimeUnit.SECONDS)
@@ -113,6 +121,31 @@ class InnerTubeClient(
         val locale = localeProvider()
         val hl = locale.language.ifBlank { "en" }
         val gl = locale.country.ifBlank { if (hl == "ja") "JP" else "US" }
+
+        val preferredKind = when (preferredClient) {
+            YouTubeClientPreference.ANDROID_VR -> YouTubeClientKind.INNER_TUBE_ANDROID_VR
+            YouTubeClientPreference.IOS -> YouTubeClientKind.INNER_TUBE_IOS
+            YouTubeClientPreference.TV_EMBEDDED -> YouTubeClientKind.INNER_TUBE_TV_EMBEDDED
+            YouTubeClientPreference.ANDROID_MUSIC -> YouTubeClientKind.INNER_TUBE_ANDROID_MUSIC
+            else -> null
+        }
+
+        // If the user pinned a specific InnerTube client and it's eligible, try it first deterministically
+        if (preferredKind != null) {
+            val targetProfile = eligible.firstOrNull { it.kind == preferredKind }
+            if (targetProfile != null) {
+                runCatching {
+                    val base = (overrideBaseUrl ?: targetProfile.host).trimEnd('/')
+                    val url = "$base/youtubei/v1/player?prettyPrint=false"
+                    val payload = buildPlayerPayload(targetProfile, videoId, hl, gl)
+                    val raw = fastHttpClient.postJson(url, payload, buildHeaders(targetProfile, base), logger)
+                    parsePlayerResponse(raw, videoId, targetProfile)
+                }.getOrNull()?.let { preferredStream ->
+                    logger?.yt("InnerTube preferred client ok via ${preferredStream.client} (${preferredStream.bitrateKbps} kbps)")
+                    return preferredStream
+                }
+            }
+        }
 
         val failures = ConcurrentLinkedQueue<String>()
         return try {
@@ -178,7 +211,8 @@ class InnerTubeClient(
                     !isOtf
             }
 
-        // Prefer default audio track, then audio/mp4 (AAC) or audio/webm (Opus), then highest bitrate.
+        val quality = audioQuality
+        // Respect AudioQuality preference (STANDARD caps ~144kbps to save data; HIGH prefers AAC/M4A; BEST prefers highest bitrate)
         val best = directAudio.maxWithOrNull(
             compareBy<JsonObject>(
                 { fmt ->
@@ -186,14 +220,31 @@ class InnerTubeClient(
                     if (audioTrack == null || (audioTrack["audioIsDefault"] as? JsonPrimitive)?.booleanOrNull == true) 1 else 0
                 },
                 { fmt ->
-                    val mime = fmt.str("mimeType").orEmpty().lowercase()
-                    when {
-                        "audio/mp4" in mime -> 2
-                        "audio/webm" in mime -> 1
+                    val bitrate = fmt.intVal("bitrate") ?: fmt.intVal("averageBitrate") ?: 0
+                    when (quality) {
+                        AudioQuality.STANDARD -> if (bitrate in 48_000..160_000) 2 else if (bitrate > 0) 1 else 0
                         else -> 0
                     }
                 },
-                { fmt -> fmt.intVal("bitrate") ?: fmt.intVal("averageBitrate") ?: 0 },
+                { fmt ->
+                    val mime = fmt.str("mimeType").orEmpty().lowercase()
+                    when (quality) {
+                        AudioQuality.BEST -> when {
+                            "audio/webm" in mime -> 2
+                            "audio/mp4" in mime -> 2
+                            else -> 0
+                        }
+                        else -> when {
+                            "audio/mp4" in mime -> 2
+                            "audio/webm" in mime -> 1
+                            else -> 0
+                        }
+                    }
+                },
+                { fmt ->
+                    val bitrate = fmt.intVal("bitrate") ?: fmt.intVal("averageBitrate") ?: 0
+                    if (quality == AudioQuality.STANDARD) -kotlin.math.abs(bitrate - 128_000) else bitrate
+                },
             ),
         ) ?: run {
             val formats = streamingData["formats"]?.asArrayOrNull().orEmpty()

@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LiquidMusic</string>
+    <string name="shortcut_search_short">検索</string>
+    <string name="shortcut_search_long">曲やアーティストを検索</string>
+    <string name="shortcut_library_short">ライブラリ</string>
+    <string name="shortcut_library_long">ライブラリを開く</string>
+    <string name="shortcut_favorites_short">お気に入り</string>
+    <string name="shortcut_favorites_long">お気に入りの曲を開く</string>
+    <string name="shortcut_recent_short">最近再生</string>
+    <string name="shortcut_recent_long">最近再生した項目を開く</string>
 </resources>

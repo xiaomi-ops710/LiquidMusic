@@ -100,5 +100,75 @@ class SettingsDataStoreTest {
         )
         store.saveYouTubeInstancesCache(inst)
         assertEquals(inst, store.getYouTubeInstancesCache())
+
+        // Phase 7 & Auto-Headroom settings persistence + resetAllSettings preserving API keys
+        assertTrue(defaults.autoHeadroomEnabled)
+        store.updateAutoHeadroomEnabled(false)
+        store.updateProfileAvatarColorHex("#30D158")
+        store.updateStartupTab("library")
+        store.updateArtworkDisplay(
+            artworkQuality = com.amiami.liquidmusic.domain.model.ArtworkQuality.STANDARD,
+            artworkCornerStyle = com.amiami.liquidmusic.domain.model.ArtworkCornerStyle.ROUNDED,
+        )
+        store.updatePlayback(
+            seekIncrementSec = 15,
+            audioQuality = com.amiami.liquidmusic.domain.model.AudioQuality.BEST,
+            pauseOnBluetoothDisconnect = false,
+        )
+        store.updateLyrics(
+            autoFetchLyrics = false,
+            lyricsFontSizeSp = 27,
+            lyricsAlignment = com.amiami.liquidmusic.domain.model.LyricsAlignment.CENTER,
+            keepScreenOnLyrics = false,
+            lyricsAutoResumeSec = 5.0f,
+            lyricsTimingPolicy = com.amiami.liquidmusic.domain.model.LyricsTimingPolicy.MANUAL_OFFSET,
+        )
+        store.updateLibraryAndNetwork(
+            wifiOnlyStreaming = true,
+            wifiOnlyDownload = true,
+            cacheArtworkOffline = false,
+            maxPlayHistoryCount = 120,
+            maxSearchHistoryCount = 15,
+        )
+        store.updateYouTubeExtraction(
+            preferredClient = com.amiami.liquidmusic.domain.model.YouTubeClientPreference.NEWPIPE,
+            autoRotateClients = false,
+        )
+        store.updateDynamicShortcutsEnabled(false)
+        store.updateCacheAndUpdates(
+            updateCheckFrequency = com.amiami.liquidmusic.domain.model.UpdateCheckFrequency.WEEKLY,
+        )
+
+        val p7 = store.getSettings()
+        assertFalse(p7.autoHeadroomEnabled)
+        assertEquals("#30d158", p7.profileAvatarColorHex)
+        assertEquals("library", p7.startupTab)
+        assertEquals(com.amiami.liquidmusic.domain.model.ArtworkQuality.STANDARD, p7.artworkQuality)
+        assertEquals(com.amiami.liquidmusic.domain.model.ArtworkCornerStyle.ROUNDED, p7.artworkCornerStyle)
+        assertEquals(15, p7.seekIncrementSec)
+        assertEquals(com.amiami.liquidmusic.domain.model.AudioQuality.BEST, p7.audioQuality)
+        assertFalse(p7.pauseOnBluetoothDisconnect)
+        assertFalse(p7.autoFetchLyrics)
+        assertEquals(27, p7.lyricsFontSizeSp)
+        assertEquals(com.amiami.liquidmusic.domain.model.LyricsAlignment.CENTER, p7.lyricsAlignment)
+        assertFalse(p7.keepScreenOnLyrics)
+        assertEquals(5.0f, p7.lyricsAutoResumeSec, 0.01f)
+        assertEquals(com.amiami.liquidmusic.domain.model.LyricsTimingPolicy.MANUAL_OFFSET, p7.lyricsTimingPolicy)
+        assertTrue(p7.wifiOnlyStreaming)
+        assertTrue(p7.wifiOnlyDownload)
+        assertFalse(p7.cacheArtworkOffline)
+        assertEquals(120, p7.maxPlayHistoryCount)
+        assertEquals(15, p7.maxSearchHistoryCount)
+        assertEquals(com.amiami.liquidmusic.domain.model.YouTubeClientPreference.NEWPIPE, p7.youtubePreferredClient)
+        assertFalse(p7.youtubeAutoRotateClients)
+        assertFalse(p7.dynamicShortcutsEnabled)
+        assertEquals(com.amiami.liquidmusic.domain.model.UpdateCheckFrequency.WEEKLY, p7.updateCheckFrequency)
+
+        store.resetAllSettings(preserveApiKeys = true)
+        val afterReset = store.getSettings()
+        assertTrue(afterReset.autoHeadroomEnabled)
+        assertEquals("home", afterReset.startupTab)
+        assertEquals("AIzaTestKey1234", afterReset.youtubeApiKey)
+        assertEquals("jam_client_99", afterReset.jamendoClientId)
     }
 }

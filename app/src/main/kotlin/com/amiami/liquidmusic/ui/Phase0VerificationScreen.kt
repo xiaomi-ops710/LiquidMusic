@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.amiami.liquidmusic.BuildConfig
 import com.amiami.liquidmusic.ui.icons.LiquidMusicIcons
+import com.amiami.liquidmusic.ui.components.LiquidMusicSegments
 import com.amiami.liquidmusic.ui.theme.LiquidMusicAccents
 import com.amiami.liquidmusic.ui.theme.LiquidMusicThemeState
 import dev.liquiddroid.compose.GlassRecipe
@@ -46,7 +47,6 @@ import dev.liquiddroid.compose.LiquidGlassHost
 import dev.liquiddroid.compose.LiquidIcon
 import dev.liquiddroid.compose.LiquidIconButton
 import dev.liquiddroid.compose.LiquidPane
-import dev.liquiddroid.compose.LiquidSegments
 import dev.liquiddroid.compose.LiquidSwitch
 import dev.liquiddroid.liquid.ButtonStyle
 import dev.liquiddroid.liquid.GlassAppearance
@@ -123,7 +123,7 @@ fun Phase0VerificationScreen(
                 }
             }
 
-            LiquidSegments(
+            LiquidMusicSegments(
                 items = appearanceItems,
                 selected = themeState.appearance,
                 onSelected = { onThemeChange(themeState.copy(appearance = it)) },

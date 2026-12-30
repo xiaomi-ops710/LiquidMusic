@@ -30,8 +30,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.amiami.liquidmusic.domain.model.ArtworkQuality
 import com.amiami.liquidmusic.domain.model.Track
 import com.amiami.liquidmusic.ui.icons.LiquidMusicIcons
+import com.amiami.liquidmusic.ui.theme.LocalArtworkDisplayPolicy
 import dev.liquiddroid.compose.GlassSymbol
 import dev.liquiddroid.compose.LiquidIcon
 import kotlinx.coroutines.Dispatchers
@@ -77,18 +79,33 @@ fun TrackArtwork(
     sizeTier: ArtworkSizeTier = ArtworkSizeTier.CARD,
 ) {
     val loader = LocalArtworkImageLoader.current
+    val displayPolicy = LocalArtworkDisplayPolicy.current
+    val effectiveTier = remember(sizeTier, displayPolicy.quality) {
+        if (displayPolicy.quality == ArtworkQuality.STANDARD) {
+            when (sizeTier) {
+                ArtworkSizeTier.FULL -> ArtworkSizeTier.CARD
+                ArtworkSizeTier.CARD -> ArtworkSizeTier.THUMBNAIL
+                ArtworkSizeTier.THUMBNAIL -> ArtworkSizeTier.THUMBNAIL
+            }
+        } else {
+            sizeTier
+        }
+    }
+    val effectiveCornerRadius = remember(cornerRadius, displayPolicy.cornerScale) {
+        (cornerRadius.value * displayPolicy.cornerScale).coerceIn(2f, 24f).dp
+    }
     val localPath = track?.localArtPath?.takeIf { it.isNotBlank() }
     val remoteUrl = (artworkUrlOverride ?: track?.artworkUrl)
         ?.trim()
         ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-    val localCacheKey = localPath?.let { "${sizeTier.name}|$it" }
+    val localCacheKey = localPath?.let { "${effectiveTier.name}|$it" }
 
     val cachedBitmap by produceState<ImageBitmap?>(
         initialValue = localCacheKey?.let { LocalArtworkCache.get(it) }
-            ?: loader?.getBestAvailableFromMemory(remoteUrl, sizeTier),
+            ?: loader?.getBestAvailableFromMemory(remoteUrl, effectiveTier),
         key1 = localPath,
         key2 = remoteUrl,
-        key3 = sizeTier,
+        key3 = effectiveTier,
     ) {
         if (localPath != null && localCacheKey != null) {
             LocalArtworkCache.get(localCacheKey)?.let {
@@ -99,7 +116,7 @@ fun TrackArtwork(
                 runCatching {
                     val file = File(localPath)
                     if (!file.exists()) return@runCatching null
-                    ArtworkImageLoader.decodeFileSampled(file, sizeTier.maxDimensionPx)?.also {
+                    ArtworkImageLoader.decodeFileSampled(file, effectiveTier.maxDimensionPx)?.also {
                         LocalArtworkCache.put(localCacheKey, it)
                     }
                 }.getOrNull()
@@ -111,26 +128,29 @@ fun TrackArtwork(
         }
 
         if (remoteUrl != null && loader != null) {
-            value = loader.load(remoteUrl, sizeTier) ?: value
+            value = loader.load(remoteUrl, effectiveTier) ?: value
         } else {
             value = null
         }
     }
 
-    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val shape = remember(effectiveCornerRadius) { RoundedCornerShape(effectiveCornerRadius) }
     val seed = seedOverride
         ?: track?.album?.takeIf { it.isNotBlank() }
         ?: track?.title?.takeIf { it.isNotBlank() }
         ?: "music"
-    val colors = remember(seed) { artworkGradientColors(seed) }
+    val fallbackBrush = remember(seed) { Brush.linearGradient(artworkGradientColors(seed)) }
+    val bitmap = cachedBitmap
 
     Box(
         modifier = modifier
             .clip(shape)
-            .background(Brush.linearGradient(colors)),
+            .then(
+                if (bitmap == null) Modifier.background(fallbackBrush)
+                else Modifier,
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        val bitmap = cachedBitmap
         if (bitmap != null) {
             Image(
                 bitmap = bitmap,

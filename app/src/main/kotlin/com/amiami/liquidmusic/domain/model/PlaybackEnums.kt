@@ -125,3 +125,113 @@ enum class DownloadStatus(val wireValue: String) {
             entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: PENDING
     }
 }
+
+enum class ArtworkQuality(
+    val wireValue: String,
+    val labelJa: String,
+) {
+    STANDARD("standard", "標準"),
+    HIGH("high", "高画質"),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String?): ArtworkQuality =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: HIGH
+    }
+}
+
+enum class ArtworkCornerStyle(
+    val wireValue: String,
+    val labelJa: String,
+    val radiusScale: Float,
+) {
+    SHARP("sharp", "シャープ", 0.5f),
+    STANDARD("standard", "標準", 1.0f),
+    ROUNDED("rounded", "大きめ", 1.45f),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String?): ArtworkCornerStyle =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: STANDARD
+    }
+}
+
+enum class AudioQuality(
+    val wireValue: String,
+    val labelJa: String,
+) {
+    STANDARD("standard", "標準"),
+    HIGH("high", "高音質"),
+    BEST("best", "最高音質"),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String?): AudioQuality =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: HIGH
+    }
+}
+
+enum class LyricsAlignment(
+    val wireValue: String,
+    val labelJa: String,
+) {
+    START("start", "左揃え"),
+    CENTER("center", "中央揃え"),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String?): LyricsAlignment =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: START
+    }
+}
+
+enum class LyricsTimingPolicy(
+    val wireValue: String,
+    val labelJa: String,
+) {
+    AUTO("auto", "同期歌詞を優先"),
+    MANUAL_OFFSET("manual_offset", "手動補正を優先"),
+    PLAIN_ONLY("plain_only", "プレーン表示"),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String?): LyricsTimingPolicy =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: AUTO
+    }
+}
+
+enum class YouTubeClientPreference(
+    val wireValue: String,
+    val labelJa: String,
+) {
+    AUTO("auto", "自動（最適化）"),
+    ANDROID_VR("android_vr", "Android VR"),
+    IOS("ios", "iOS"),
+    TV_EMBEDDED("tv_embedded", "TV 埋め込み"),
+    ANDROID_MUSIC("android_music", "Android Music"),
+    NEWPIPE("newpipe", "NewPipe"),
+    PIPED_INVIDIOUS("piped_invidious", "Piped / Invidious"),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String?): YouTubeClientPreference =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: AUTO
+    }
+}
+
+enum class UpdateCheckFrequency(
+    val wireValue: String,
+    val labelJa: String,
+    val intervalMs: Long,
+) {
+    ON_LAUNCH("on_launch", "起動時", 0L),
+    DAILY("daily", "毎日", 24L * 60L * 60L * 1000L),
+    WEEKLY("weekly", "毎週", 7L * 24L * 60L * 60L * 1000L),
+    MANUAL("manual", "手動のみ", Long.MAX_VALUE),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String?): UpdateCheckFrequency =
+            entries.firstOrNull { it.wireValue.equals(value, ignoreCase = true) } ?: DAILY
+    }
+}

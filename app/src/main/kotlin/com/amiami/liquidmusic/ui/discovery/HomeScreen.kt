@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,23 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private val HOME_PICK_SCRIM_BRUSH = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.42f to Color.Black.copy(alpha = 0.34f),
+    1f to Color.Black.copy(alpha = 0.72f),
+)
+
+private val HOME_ALBUM_SCRIM_BRUSH = Brush.verticalGradient(
+    0f to Color.Transparent,
+    0.40f to Color.Black.copy(alpha = 0.50f),
+    1f to Color.Black.copy(alpha = 0.86f),
+)
+
+private val HOME_REPLAY_GRADIENT = listOf(Color(0xFFBF5AF2), Color(0xFFFF375F), Color(0xFF3A104C))
+private val HOME_STATION_GRADIENT = listOf(Color(0xFFFF3B5C), Color(0xFFFF6D3B), Color(0xFF8C1D35))
+private val HOME_RELAX_GRADIENT = listOf(Color(0xFF1A4B7C), Color(0xFF288B9A), Color(0xFF3CB7B5))
+private val HOME_ENERGY_GRADIENT = listOf(Color(0xFF009B72), Color(0xFF1DB954), Color(0xFF0B3D2E))
+
 /**
  * Phase 4 Home Screen backed by live `HomeFeedRepository`, `MusicCatalogRepository`,
  * `LibraryRepository`, and `RadioRepository`.
@@ -96,11 +114,29 @@ fun HomeScreen(
     loadingTrackId: String? = null,
     loadingStationTerm: String? = null,
     dislikedIds: Set<String> = emptySet(),
+    recentTracks: List<Track>? = null,
+    topTracks: List<Track>? = null,
+    playCounts: Map<String, Int>? = null,
 ) {
     val colors = LocalGlassColors.current
-    val recentTracks by libraryRepository.observeRecentTracks().collectAsState(emptyList())
-    val playCounts by libraryRepository.observePlayCounts().collectAsState(emptyMap())
-    val topTracks by libraryRepository.observeTopTracks(limit = 14).collectAsState(emptyList())
+    val recentTracksState = if (recentTracks != null) {
+        rememberUpdatedState(recentTracks)
+    } else {
+        libraryRepository.observeRecentTracks().collectAsState(emptyList())
+    }
+    val playCountsState = if (playCounts != null) {
+        rememberUpdatedState(playCounts)
+    } else {
+        libraryRepository.observePlayCounts().collectAsState(emptyMap())
+    }
+    val topTracksState = if (topTracks != null) {
+        rememberUpdatedState(remember(topTracks) { topTracks.take(14) })
+    } else {
+        libraryRepository.observeTopTracks(limit = 14).collectAsState(emptyList())
+    }
+    val resolvedRecentTracks = recentTracksState.value
+    val resolvedPlayCounts = playCountsState.value
+    val resolvedTopTracks = topTracksState.value
 
     var chartAlbums by remember { mutableStateOf<List<Album>>(emptyList()) }
     var trendingTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
@@ -149,8 +185,27 @@ fun HomeScreen(
         isRefreshing = false
     }
 
-    val heavyRotation = remember(topTracks, playCounts) {
-        topTracks.filter { (playCounts[it.id] ?: 0) > 1 }.take(14)
+    val heavyRotation = remember(resolvedTopTracks, resolvedPlayCounts) {
+        resolvedTopTracks.filter { (resolvedPlayCounts[it.id] ?: 0) > 1 }.take(14)
+    }
+    val recentSlice = remember(resolvedRecentTracks) { resolvedRecentTracks.take(14) }
+    val topArtistsSummary = remember(resolvedTopTracks) {
+        resolvedTopTracks
+            .map { it.artist.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(4)
+            .joinToString("、")
+    }
+    val visibleYtShelves = remember(ytShelves, dislikedIds) {
+        if (dislikedIds.isEmpty()) ytShelves
+        else ytShelves.mapNotNull { shelf ->
+            val filtered = shelf.tracks.filter { it.id !in dislikedIds }
+            if (filtered.isEmpty()) null else shelf.copy(tracks = filtered)
+        }
+    }
+    val visibleTrending = remember(trendingTracks, dislikedIds) {
+        if (dislikedIds.isEmpty()) trendingTracks else trendingTracks.filter { it.id !in dislikedIds }
     }
     val pickAlbums = remember(chartAlbums) { chartAlbums.take(4) }
     val chartShelfAlbums = remember(chartAlbums) { chartAlbums.drop(4) }
@@ -173,46 +228,40 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = modifier.fillMaxSize(),
         ) {
-            item(key = "home_title") {
+            item(key = "home_title", contentType = "title") {
                 DiscoveryLargeTitle(title = "ホーム", collapseProgress = collapseProgress)
             }
 
-            item(key = "home_picks_header") {
+            item(key = "home_picks_header", contentType = "header") {
                 DiscoverySectionHeader(title = "あなたへピックアップ")
             }
 
             // Edge-to-edge Top Picks tall Apple Music-style cards
-            item(key = "home_picks_row") {
+            item(key = "home_picks_row", contentType = "picks_row") {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (topTracks.isNotEmpty()) {
-                        item(key = "pick_replay") {
-                            val topArtistsSummary = topTracks
-                                .map { it.artist.trim() }
-                                .filter { it.isNotEmpty() }
-                                .distinct()
-                                .take(4)
-                                .joinToString("、")
+                    if (resolvedTopTracks.isNotEmpty()) {
+                        item(key = "pick_replay", contentType = "pick_card") {
                             HomePickCard(
                                 eyebrow = "リプレイ",
                                 title = "あなたのベスト",
                                 subtitle = topArtistsSummary.ifBlank { "よく再生した曲のまとめ" },
-                                gradientColors = listOf(Color(0xFFBF5AF2), Color(0xFFFF375F), Color(0xFF3A104C)),
+                                gradientColors = HOME_REPLAY_GRADIENT,
                                 artKind = HomePickArtKind.REPLAY,
                                 onClick = { onNavigate(LiquidMusicRoute.TopPlayed) },
                             )
                         }
                     }
 
-                    item(key = "pick_station") {
+                    item(key = "pick_station", contentType = "pick_card") {
                         HomePickCard(
                             eyebrow = "あなたのために",
                             title = if (stationOwner == "マイ") "マイステーション" else "${stationOwner}のステーション",
                             subtitle = "再生履歴からパーソナルな選曲をノンストップ再生",
-                            gradientColors = listOf(Color(0xFFFF3B5C), Color(0xFFFF6D3B), Color(0xFF8C1D35)),
+                            gradientColors = HOME_STATION_GRADIENT,
                             artKind = HomePickArtKind.STATION,
                             isLoading = loadingStationTerm == RadioRepository.PERSONAL_MIX_TOKEN,
                             onClick = {
@@ -226,31 +275,35 @@ fun HomeScreen(
 
                     // UI Fix #1: Serene Chill/Relax card inspired by Apple Music screenshot,
                     // decorative rings strictly confined to upper half + dark bottom scrim.
-                    item(key = "pick_relax") {
+                    item(key = "pick_relax", contentType = "pick_card") {
                         HomePickCard(
                             eyebrow = "今の気分に",
                             title = "リラックス",
                             subtitle = "心を落ち着かせるサウンドとチルなトラック",
-                            gradientColors = listOf(Color(0xFF1A4B7C), Color(0xFF288B9A), Color(0xFF3CB7B5)),
+                            gradientColors = HOME_RELAX_GRADIENT,
                             artKind = HomePickArtKind.RELAX,
                             isLoading = loadingStationTerm == "リラックス",
                             onClick = { onPlayStation("リラックス", "リラックス") },
                         )
                     }
 
-                    item(key = "pick_energy") {
+                    item(key = "pick_energy", contentType = "pick_card") {
                         HomePickCard(
                             eyebrow = "ワークアウト",
                             title = "エネルギー",
                             subtitle = "ノンストップのパワーあふれるトラックと共に。",
-                            gradientColors = listOf(Color(0xFF009B72), Color(0xFF1DB954), Color(0xFF0B3D2E)),
+                            gradientColors = HOME_ENERGY_GRADIENT,
                             artKind = HomePickArtKind.ENERGY,
                             isLoading = loadingStationTerm == "ワークアウト ダンス",
                             onClick = { onPlayStation("ワークアウト ダンス", "エネルギー") },
                         )
                     }
 
-                    itemsIndexed(pickAlbums, key = { _, alb -> "pick_alb_${alb.id}" }) { _, album ->
+                    itemsIndexed(
+                        pickAlbums,
+                        key = { _, alb -> "pick_alb_${alb.id}" },
+                        contentType = { _, _ -> "album_pick" },
+                    ) { _, album ->
                         HomeAlbumPickCard(
                             album = album,
                             onClick = { onNavigate(LiquidMusicRoute.ItunesAlbumDetail(album.resolvedCollectionId)) },
@@ -260,14 +313,14 @@ fun HomeScreen(
             }
 
             // Recently Played
-            item(key = "home_recent_header") {
+            item(key = "home_recent_header", contentType = "header") {
                 DiscoverySectionHeader(
                     title = "最近再生した項目",
                     onClick = { onNavigate(LiquidMusicRoute.PlayHistory) },
                 )
             }
-            if (recentTracks.isEmpty()) {
-                item(key = "home_recent_empty") {
+            if (recentSlice.isEmpty()) {
+                item(key = "home_recent_empty", contentType = "empty") {
                     Text(
                         text = "曲を再生すると、ここに最近の再生履歴が表示されます。",
                         style = MaterialTheme.typography.bodySmall,
@@ -276,14 +329,17 @@ fun HomeScreen(
                     )
                 }
             } else {
-                val recentSlice = recentTracks.take(14)
-                item(key = "home_recent_row") {
+                item(key = "home_recent_row", contentType = "media_row") {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(recentSlice, key = { idx, tr -> "rec_${tr.id}_$idx" }) { idx, track ->
+                        itemsIndexed(
+                            recentSlice,
+                            key = { idx, tr -> "rec_${tr.id}_$idx" },
+                            contentType = { _, _ -> "media_tile" },
+                        ) { idx, track ->
                             MediaTile(
                                 title = track.title,
                                 subtitle = track.artist.ifBlank { "LiquidMusic" },
@@ -301,19 +357,23 @@ fun HomeScreen(
 
             // Heavy Rotation (when tracks have > 1 play)
             if (heavyRotation.isNotEmpty()) {
-                item(key = "home_heavy_header") {
+                item(key = "home_heavy_header", contentType = "header") {
                     DiscoverySectionHeader(
                         title = "ヘビーローテーション",
                         onClick = { onNavigate(LiquidMusicRoute.TopPlayed) },
                     )
                 }
-                item(key = "home_heavy_row") {
+                item(key = "home_heavy_row", contentType = "media_row") {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(heavyRotation, key = { idx, tr -> "hv_${tr.id}_$idx" }) { idx, track ->
+                        itemsIndexed(
+                            heavyRotation,
+                            key = { idx, tr -> "hv_${tr.id}_$idx" },
+                            contentType = { _, _ -> "media_tile" },
+                        ) { idx, track ->
                             MediaTile(
                                 title = track.title,
                                 subtitle = track.artist.ifBlank { "LiquidMusic" },
@@ -330,19 +390,21 @@ fun HomeScreen(
             }
 
             // Live YouTube 7-shelf feed (30-min Room cache + stale offline fallback)
-            ytShelves.forEach { shelf ->
-                val visibleTracks = if (dislikedIds.isEmpty()) shelf.tracks else shelf.tracks.filter { it.id !in dislikedIds }
-                if (visibleTracks.isEmpty()) return@forEach
-                item(key = "yt_header_${shelf.id}") {
+            visibleYtShelves.forEach { shelf ->
+                item(key = "yt_header_${shelf.id}", contentType = "header") {
                     DiscoverySectionHeader(title = shelf.title)
                 }
-                item(key = "yt_row_${shelf.id}") {
+                item(key = "yt_row_${shelf.id}", contentType = "media_row") {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(visibleTracks, key = { idx, tr -> "yt_${shelf.id}_${tr.id}_$idx" }) { idx, track ->
+                        itemsIndexed(
+                            shelf.tracks,
+                            key = { idx, tr -> "yt_${shelf.id}_${tr.id}_$idx" },
+                            contentType = { _, _ -> "media_tile" },
+                        ) { idx, track ->
                             MediaTile(
                                 title = track.title,
                                 subtitle = track.artist.ifBlank { "YouTube" },
@@ -350,7 +412,7 @@ fun HomeScreen(
                                 track = track,
                                 width = 152.dp,
                                 isLoading = track.id == loadingTrackId,
-                                onClick = { onPlayQueue(visibleTracks, idx) },
+                                onClick = { onPlayQueue(shelf.tracks, idx) },
                                 onLongClick = { bounds -> onOpenTrackMenu(track, bounds) },
                             )
                         }
@@ -360,16 +422,20 @@ fun HomeScreen(
 
             // Top Chart Albums (iTunes)
             if (chartShelfAlbums.isNotEmpty()) {
-                item(key = "home_charts_header") {
+                item(key = "home_charts_header", contentType = "header") {
                     DiscoverySectionHeader(title = "ヒットチャート")
                 }
-                item(key = "home_charts_row") {
+                item(key = "home_charts_row", contentType = "media_row") {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(chartShelfAlbums, key = { _, alb -> "chart_${alb.id}" }) { _, album ->
+                        itemsIndexed(
+                            chartShelfAlbums,
+                            key = { _, alb -> "chart_${alb.id}" },
+                            contentType = { _, _ -> "media_tile" },
+                        ) { _, album ->
                             MediaTile(
                                 title = album.title,
                                 subtitle = album.artist,
@@ -384,18 +450,21 @@ fun HomeScreen(
             }
 
             // Audius Trending
-            val visibleTrending = if (dislikedIds.isEmpty()) trendingTracks else trendingTracks.filter { it.id !in dislikedIds }
             if (visibleTrending.isNotEmpty()) {
-                item(key = "home_trending_header") {
+                item(key = "home_trending_header", contentType = "header") {
                     DiscoverySectionHeader(title = "Audius トレンド")
                 }
-                item(key = "home_trending_row") {
+                item(key = "home_trending_row", contentType = "media_row") {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        itemsIndexed(visibleTrending, key = { idx, tr -> "tr_${tr.id}_$idx" }) { idx, track ->
+                        itemsIndexed(
+                            visibleTrending,
+                            key = { idx, tr -> "tr_${tr.id}_$idx" },
+                            contentType = { _, _ -> "media_tile" },
+                        ) { idx, track ->
                             MediaTile(
                                 title = track.title,
                                 subtitle = track.artist,
@@ -412,7 +481,7 @@ fun HomeScreen(
             }
 
             if (isInitialLoading && ytShelves.isEmpty() && chartAlbums.isEmpty() && trendingTracks.isEmpty()) {
-                item(key = "home_loading") {
+                item(key = "home_loading", contentType = "loading") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -447,13 +516,16 @@ private fun HomePickCard(
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = remember { RoundedCornerShape(18.dp) }
+    val bgBrush = remember(gradientColors) { Brush.linearGradient(gradientColors) }
+    val primaryPath = remember { Path() }
+    val secondaryPath = remember { Path() }
     Box(
         modifier = modifier
             .width(236.dp)
             .heightIn(min = 276.dp)
             .clip(shape)
-            .background(Brush.linearGradient(gradientColors))
+            .background(bgBrush)
             .combinedClickable(role = Role.Button, onClick = onClick),
     ) {
         // Upper-half artwork strictly bounded to top 140dp (~50%) so lower text never collides.
@@ -465,20 +537,18 @@ private fun HomePickCard(
         ) {
             when (artKind) {
                 HomePickArtKind.STATION -> {
-                    val p1 = Path().apply {
-                        moveTo(0f, size.height * 0.08f)
-                        lineTo(size.width * 0.56f, size.height * 0.54f)
-                        lineTo(0f, size.height * 0.96f)
-                        close()
-                    }
-                    val p2 = Path().apply {
-                        moveTo(size.width * 0.06f, size.height * 0.24f)
-                        lineTo(size.width * 0.38f, size.height * 0.54f)
-                        lineTo(size.width * 0.06f, size.height * 0.82f)
-                        close()
-                    }
-                    drawPath(p1, Color(0xFFFFB11F).copy(alpha = 0.85f))
-                    drawPath(p2, Color(0xFFFF7A1A).copy(alpha = 0.90f))
+                    primaryPath.reset()
+                    primaryPath.moveTo(0f, size.height * 0.08f)
+                    primaryPath.lineTo(size.width * 0.56f, size.height * 0.54f)
+                    primaryPath.lineTo(0f, size.height * 0.96f)
+                    primaryPath.close()
+                    secondaryPath.reset()
+                    secondaryPath.moveTo(size.width * 0.06f, size.height * 0.24f)
+                    secondaryPath.lineTo(size.width * 0.38f, size.height * 0.54f)
+                    secondaryPath.lineTo(size.width * 0.06f, size.height * 0.82f)
+                    secondaryPath.close()
+                    drawPath(primaryPath, Color(0xFFFFB11F).copy(alpha = 0.85f))
+                    drawPath(secondaryPath, Color(0xFFFF7A1A).copy(alpha = 0.90f))
                     drawCircle(
                         color = Color.White.copy(alpha = 0.16f),
                         radius = size.minDimension * 0.42f,
@@ -519,17 +589,16 @@ private fun HomePickCard(
                 }
 
                 HomePickArtKind.ENERGY -> {
-                    val bolt = Path().apply {
-                        moveTo(size.width * 0.58f, size.height * 0.12f)
-                        lineTo(size.width * 0.28f, size.height * 0.56f)
-                        lineTo(size.width * 0.50f, size.height * 0.56f)
-                        lineTo(size.width * 0.38f, size.height * 0.92f)
-                        lineTo(size.width * 0.72f, size.height * 0.46f)
-                        lineTo(size.width * 0.50f, size.height * 0.46f)
-                        close()
-                    }
+                    primaryPath.reset()
+                    primaryPath.moveTo(size.width * 0.58f, size.height * 0.12f)
+                    primaryPath.lineTo(size.width * 0.28f, size.height * 0.56f)
+                    primaryPath.lineTo(size.width * 0.50f, size.height * 0.56f)
+                    primaryPath.lineTo(size.width * 0.38f, size.height * 0.92f)
+                    primaryPath.lineTo(size.width * 0.72f, size.height * 0.46f)
+                    primaryPath.lineTo(size.width * 0.50f, size.height * 0.46f)
+                    primaryPath.close()
                     drawPath(
-                        path = bolt,
+                        path = primaryPath,
                         color = Color.White.copy(alpha = 0.72f),
                         style = Stroke(width = 2.2.dp.toPx(), join = StrokeJoin.Round, cap = StrokeCap.Round),
                     )
@@ -556,13 +625,7 @@ private fun HomePickCard(
                 .fillMaxWidth()
                 .height(156.dp)
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.42f to Color.Black.copy(alpha = 0.34f),
-                        1f to Color.Black.copy(alpha = 0.72f),
-                    ),
-                ),
+                .background(HOME_PICK_SCRIM_BRUSH),
         )
 
         Column(
@@ -640,7 +703,7 @@ private fun HomeAlbumPickCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = remember { RoundedCornerShape(18.dp) }
     Box(
         modifier = modifier
             .width(236.dp)
@@ -662,13 +725,7 @@ private fun HomeAlbumPickCard(
                 .fillMaxWidth()
                 .height(152.dp)
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.40f to Color.Black.copy(alpha = 0.50f),
-                        1f to Color.Black.copy(alpha = 0.86f),
-                    ),
-                ),
+                .background(HOME_ALBUM_SCRIM_BRUSH),
         )
         Column(
             modifier = Modifier
